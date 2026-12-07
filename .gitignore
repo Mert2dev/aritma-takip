@@ -1,0 +1,19 @@
+# Güvenlik için tersine liste: her şey dışarıda kalır, yalnızca program dosyaları GitHub'a gider.
+# Böylece klasöre yanlışlıkla konan müşteri listesi, yedek, PDF ya da Excel dosyası yüklenmez.
+*
+!*/
+node_modules/
+dist/
+
+!/.gitignore
+!/*.js
+!/package.json
+!/package-lock.json
+!/Yayinla.bat
+!/scripts/*.js
+!/src/*.js
+!/src/*.html
+!/src/*.css
+!/src/icon.png
+!/src/fonts/*.woff2
+!/build/icon.png

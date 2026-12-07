@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+  <title>Arıtma Takip</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="splash" class="splash">
+    <div class="blob b1"></div>
+    <div class="blob b2"></div>
+    <div class="blob b3"></div>
+    <div class="splash-inner">
+      <svg class="splash-icon" viewBox="0 0 32 32" fill="none" aria-hidden="true"><defs><clipPath id="drop-splash"><path d="M16 2.6C16 2.6 6.4 13 6.4 19.6a9.6 9.6 0 0 0 19.2 0C25.6 13 16 2.6 16 2.6Z"/></clipPath></defs><path d="M16 2.6C16 2.6 6.4 13 6.4 19.6a9.6 9.6 0 0 0 19.2 0C25.6 13 16 2.6 16 2.6Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path clip-path="url(#drop-splash)" d="M3 18.4c3.2-1.9 6.5-1.9 9.7 0s6.5 1.9 9.7 0 6.5-1.9 9.7 0V32H3Z" fill="currentColor"/></svg>
+      <div class="splash-hello" id="splash-hello">Hoş geldin,</div>
+      <div class="splash-name" id="splash-name"></div>
+      <div class="splash-sub" id="splash-sub"></div>
+    </div>
+  </div>
+
+  <div class="app" id="app">
+    <aside class="sidebar">
+      <div class="drag-bar"></div>
+
+      <div class="brand">
+        <svg class="" viewBox="0 0 32 32" fill="none" aria-hidden="true"><defs><clipPath id="drop-brand"><path d="M16 2.6C16 2.6 6.4 13 6.4 19.6a9.6 9.6 0 0 0 19.2 0C25.6 13 16 2.6 16 2.6Z"/></clipPath></defs><path d="M16 2.6C16 2.6 6.4 13 6.4 19.6a9.6 9.6 0 0 0 19.2 0C25.6 13 16 2.6 16 2.6Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path clip-path="url(#drop-brand)" d="M3 18.4c3.2-1.9 6.5-1.9 9.7 0s6.5 1.9 9.7 0 6.5-1.9 9.7 0V32H3Z" fill="currentColor"/></svg>
+        <span>Arıtma Takip</span>
+      </div>
+
+      <label class="search">
+        <svg class="i" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search" type="text" placeholder="Müşteri ara" autocomplete="off" spellcheck="false">
+        <kbd>Ctrl F</kbd>
+      </label>
+
+      <nav id="nav" class="nav"></nav>
+
+      <div class="sidebar-foot" id="sidebar-foot"></div>
+    </aside>
+
+    <main class="main">
+      <header class="toolbar">
+        <div class="toolbar-title">
+          <h1 id="title"></h1>
+          <p id="subtitle"></p>
+        </div>
+        <div class="toolbar-actions" id="toolbar-actions"></div>
+      </header>
+      <div class="content" id="content"></div>
+    </main>
+  </div>
+
+  <div id="sheet-root"></div>
+  <div id="toast-root" class="toast-root"></div>
+
+  <script src="tr-data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

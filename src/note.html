@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'">
+  <title>Not</title>
+  <link rel="stylesheet" href="note.css">
+</head>
+<body>
+  <div class="note" id="note">
+    <div class="bar">
+      <button class="b" id="add" title="Yeni not">+</button>
+      <button class="b" id="pin" title="Üstte tut">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 3h6l-1 7 3 3v2H7v-2l3-3z"/></svg>
+      </button>
+      <div class="colors" id="colors"></div>
+      <span class="grow"></span>
+      <button class="b del" id="del" title="Notu sil">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+      </button>
+    </div>
+    <textarea id="text" placeholder="Notunu yaz…" spellcheck="false"></textarea>
+  </div>
+  <script src="note.js"></script>
+</body>
+</html>
