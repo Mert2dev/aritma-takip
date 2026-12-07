@@ -12,8 +12,10 @@ app.setAppUserModelId(app.isPackaged ? APP_ID : process.execPath);
 app.setPath('userData', path.join(app.getPath('appData'), 'AritmaTakip'));
 
 const DATA_DIR = app.getPath('userData');
-const DATA_FILE = path.join(DATA_DIR, 'veriler.json');
-const BACKUP_DIR = path.join(DATA_DIR, 'yedekler');
+const PROFILES_FILE = path.join(DATA_DIR, 'profiller.json');
+// Aktif profilin dosyaları; hiç profil yoksa null (hiçbir yere yazılmaz).
+let DATA_FILE = null;
+let BACKUP_DIR = null;
 const ICON = path.join(__dirname, 'build', 'icon.png');
 const CHECK_EVERY_MS = 30 * 60 * 1000;
 // GitHub şifresiz isteklere saatte 60 hak tanır; aynı ağdaki iki bilgisayar için 10 dakika rahat yeter.
@@ -25,6 +27,8 @@ const INSTALLER_RE = /^AritmaTakip-Kurulum-(\d+)\.(\d+)\.(\d+)\.exe$/i;
 const DEFAULT_SETTINGS = { theme: 'light', notifyDaysBefore: 7, startAtLogin: false, closeToTray: true };
 
 let data;
+let profiles = { list: [], activeId: null, chosen: false };
+let skipSplash = false;
 let win = null;
 let tray = null;
 let quitting = false;
@@ -39,6 +43,87 @@ const parseISO = (s) => { const [y, m, d] = s.split('-').map(Number); return new
 const todayISO = () => toISO(new Date());
 const daysUntil = (iso) => Math.round((parseISO(iso) - parseISO(todayISO())) / 86400000);
 const fmtDate = (iso) => parseISO(iso).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
+
+// ---------- Profiller ----------
+// Her profilin verisi ayrıdır. Profillerden önceki veri yerinden taşınmaz:
+// "legacy" profili doğrudan eski veriler.json ve yedekler klasörünü kullanır.
+const profileDir = (p) => (p.legacy ? DATA_DIR : path.join(DATA_DIR, 'profiller', p.id));
+const activeProfile = () => profiles.list.find((p) => p.id === profiles.activeId) || null;
+
+function writeJSON(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+// Daha önce gerçekten kullanılmış mı? Boş dosya sayılmaz; okunamayan dosya korunmak için sayılır.
+function hasOldData() {
+  const file = path.join(DATA_DIR, 'veriler.json');
+  if (!fs.existsSync(file)) return false;
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return !!(raw.customers?.length || raw.notes?.length);
+  } catch {
+    return true;
+  }
+}
+
+function loadProfiles() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(PROFILES_FILE, 'utf8'));
+    if (Array.isArray(raw.list)) return raw;
+  } catch { /* ilk açılış */ }
+  const list = hasOldData() ? [{ id: 'antalya-aritma', name: 'Antalya Arıtma', legacy: true }] : [];
+  const fresh = { list, activeId: list[0]?.id || null, chosen: false };
+  if (list.length) writeJSON(PROFILES_FILE, fresh);
+  return fresh;
+}
+
+// Aktif profilin verisini belleğe alır.
+function openProfileData() {
+  const p = activeProfile();
+  DATA_FILE = p ? path.join(profileDir(p), 'veriler.json') : null;
+  BACKUP_DIR = p ? path.join(profileDir(p), 'yedekler') : null;
+  data = loadData();
+  try { dailyBackup(); } catch (e) { console.error('Yedek alınamadı', e); }
+}
+
+function selectProfile(id) {
+  if (!profiles.list.some((p) => p.id === id)) throw new Error('Profil bulunamadı');
+  const changed = profiles.activeId !== id;
+  if (changed) {
+    // Bekleyen kayıtlar eski profile yazılsın, notları kapansın
+    clearTimeout(noteSaveTimer);
+    writeData();
+    for (const w of noteWins.values()) { w.removing = true; w.destroy(); }
+    noteWins.clear();
+  }
+  profiles.activeId = id;
+  profiles.chosen = true;
+  writeJSON(PROFILES_FILE, profiles);
+  if (changed) {
+    openProfileData();
+    applySettings();
+    applyWindowTheme(data.settings.theme);
+    restoreNotes();
+    setTimeout(() => checkReminders(), 4000);
+  }
+  return changed;
+}
+
+function createProfile(name) {
+  const clean = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!clean) throw new Error('Profil adı boş olamaz.');
+  const key = (s) => s.toLocaleLowerCase('tr-TR');
+  if (profiles.list.some((p) => key(p.name) === key(clean))) throw new Error('Bu adda bir profil zaten var.');
+  const p = { id: `p-${Date.now().toString(36)}`, name: clean };
+  // Tema gibi ayarlar o anki profilden devralınır
+  writeJSON(path.join(profileDir(p), 'veriler.json'), { customers: [], settings: data.settings, notified: {}, notes: [] });
+  profiles.list.push(p);
+  writeJSON(PROFILES_FILE, profiles);
+  return p.id;
+}
 
 // ---------- Veri ----------
 function loadData() {
@@ -56,15 +141,12 @@ function loadData() {
 }
 
 function writeData() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = DATA_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmp, DATA_FILE);
+  if (DATA_FILE) writeJSON(DATA_FILE, data);
 }
 
 // Her gün ilk açılışta bir kopya alır, son 30 kopyayı saklar.
 function dailyBackup() {
-  if (!fs.existsSync(DATA_FILE)) return;
+  if (!DATA_FILE || !fs.existsSync(DATA_FILE)) return;
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   const target = path.join(BACKUP_DIR, `veriler-${todayISO()}.json`);
   if (!fs.existsSync(target)) fs.copyFileSync(DATA_FILE, target);
@@ -271,7 +353,7 @@ async function runInstall(beforeRun) {
   if (!app.isPackaged) return { status: 'error', message: 'Geliştirme modunda güncelleme kurulmaz, kurulu uygulamada dene.' };
 
   // Güncellemeden önce verilerin bir kopyası
-  if (fs.existsSync(DATA_FILE)) {
+  if (DATA_FILE && fs.existsSync(DATA_FILE)) {
     fs.mkdirSync(BACKUP_DIR, { recursive: true });
     fs.copyFileSync(DATA_FILE, path.join(BACKUP_DIR, `guncelleme-oncesi-${u.current}.json`));
   }
@@ -371,6 +453,7 @@ function openNote(note) {
 }
 
 function createNote() {
+  if (!DATA_FILE) { showWindow(); return; }
   const area = screen.getPrimaryDisplay().workArea;
   const offset = (data.notes.length % 8) * 28;
   const note = {
@@ -418,14 +501,35 @@ ipcMain.on('note:new', createNote);
 ipcMain.on('note:new-from-main', createNote);
 
 // ---------- IPC ----------
-ipcMain.handle('app:init', () => ({
-  data: { customers: data.customers, settings: data.settings },
-  user: displayName(),
-  version: app.getVersion(),
-}));
+ipcMain.handle('app:init', () => {
+  const skip = skipSplash;
+  skipSplash = false;
+  return {
+    data: { customers: data.customers, settings: data.settings },
+    user: displayName(),
+    version: app.getVersion(),
+    profiles: profiles.list.map(({ id, name, legacy }) => ({ id, name, legacy: !!legacy })),
+    profileId: profiles.activeId,
+    needsProfile: !profiles.chosen,
+    skipSplash: skip,
+  };
+});
+
+// Profil değişince arayüz baştan yüklenir; eski profilin verisi ekranda kalmaz.
+ipcMain.handle('profile:select', (e, id) => {
+  const changed = selectProfile(id);
+  if (changed) {
+    skipSplash = true;
+    setImmediate(() => e.sender.reload());
+  }
+  return changed;
+});
+ipcMain.handle('profile:create', (_e, name) => createProfile(name));
 
 ipcMain.handle('data:save', (_e, payload) => {
   if (!payload || !Array.isArray(payload.customers)) throw new Error('Geçersiz veri');
+  // Profil değişirken geride kalan bir kayıt yanlış profile yazılmasın
+  if (payload.profileId !== profiles.activeId || !DATA_FILE) return false;
   const prevLogin = data.settings.startAtLogin;
   const prevTheme = data.settings.theme;
   data.customers = payload.customers;
@@ -435,11 +539,13 @@ ipcMain.handle('data:save', (_e, payload) => {
   return true;
 });
 
-ipcMain.handle('theme:set', (_e, theme) => {
+ipcMain.handle('theme:set', (_e, theme) => applyWindowTheme(theme));
+
+function applyWindowTheme(theme) {
   nativeTheme.themeSource = themeOf(theme);
   win?.setBackgroundColor(themeOf(theme) === 'dark' ? '#1e1e20' : '#f5f5f7');
   win?.setTitleBarOverlay(titleBarColors(theme));
-});
+}
 
 ipcMain.handle('open:external', (_e, url) => {
   if (typeof url === 'string' && /^(https:|tel:|mailto:)/i.test(url)) return shell.openExternal(url);
@@ -465,6 +571,7 @@ ipcMain.handle('data:import', async () => {
   if (canceled || !filePaths[0]) return null;
   const raw = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
   if (!Array.isArray(raw.customers)) throw new Error('Bu dosya bir Arıtma Takip yedeği değil.');
+  if (!DATA_FILE) throw new Error('Önce bir profil seç.');
   if (fs.existsSync(DATA_FILE)) {
     fs.mkdirSync(BACKUP_DIR, { recursive: true });
     fs.copyFileSync(DATA_FILE, path.join(BACKUP_DIR, `geri-yukleme-oncesi-${Date.now()}.json`));
@@ -495,7 +602,7 @@ ipcMain.handle('data:importFile', async () => {
   return { file: path.basename(filePaths[0]), records };
 });
 
-ipcMain.handle('data:folder', () => shell.openPath(DATA_DIR));
+ipcMain.handle('data:folder', () => shell.openPath(activeProfile() ? profileDir(activeProfile()) : DATA_DIR));
 
 ipcMain.handle('update:check', () => findUpdate());
 ipcMain.handle('update:install', () => installUpdate());
@@ -509,8 +616,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showWindow);
 
   app.whenReady().then(() => {
-    data = loadData();
-    try { dailyBackup(); } catch (e) { console.error('Yedek alınamadı', e); }
+    profiles = loadProfiles();
+    openProfileData();
     applySettings();
     createWindow(process.argv.includes('--hidden'));
     createTray();

@@ -1,7 +1,7 @@
 {
   "name": "aritma-takip",
   "productName": "Arıtma Takip",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "description": "Arıtma müşterileri, satışlar ve periyodik bakım hatırlatmaları",
   "main": "main.js",
   "author": "Mert",

@@ -15,5 +15,6 @@ dist/
 !/src/*.html
 !/src/*.css
 !/src/icon.png
+!/src/antalya-aritma.webp
 !/src/fonts/*.woff2
 !/build/icon.png

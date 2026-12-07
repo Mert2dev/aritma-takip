@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   init: () => ipcRenderer.invoke('app:init'),
+  selectProfile: (id) => ipcRenderer.invoke('profile:select', id),
+  createProfile: (name) => ipcRenderer.invoke('profile:create', name),
   save: (payload) => ipcRenderer.invoke('data:save', payload),
   setTheme: (theme) => ipcRenderer.invoke('theme:set', theme),
   openExternal: (url) => ipcRenderer.invoke('open:external', url),

@@ -661,3 +661,23 @@ body.quiet .stagger > *, body.quiet .bar i, body.quiet .badge { animation: none;
 .splash-icon { width: 76px; height: 76px; margin: 0 auto; color: #0ea5e9; filter: none; }
 .brand svg { width: 24px; height: 24px; color: #0ea5e9; flex: none; }
 .alert .alert-logo { width: 44px; height: 44px; margin: 0 auto 12px; color: #0ea5e9; display: block; }
+
+/* ---------- Profiller ---------- */
+.profiles { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 6px; padding: 48px 24px; overflow: auto; background: var(--bg); color: var(--text); }
+.profiles .drag-bar { position: absolute; top: 0; left: 0; right: 140px; height: 32px; -webkit-app-region: drag; }
+.profiles h2 { margin: 0; font-size: 28px; letter-spacing: -.02em; }
+.profiles p { margin: 0 0 22px; color: var(--text-2); font-size: 14px; }
+.profile-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; max-width: 840px; margin-bottom: 22px; }
+.profile-card { width: 180px; height: 210px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; border: 0; border-radius: 18px; background: var(--surface); box-shadow: var(--shadow-md); color: var(--text); font: inherit; cursor: pointer; transition: transform .18s var(--ease), box-shadow .18s var(--ease); }
+.profile-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); }
+.profile-card.current { outline: 2px solid var(--accent); }
+.profile-card.add { background: transparent; box-shadow: none; border: 2px dashed var(--border-strong); color: var(--text-2); }
+.profile-art { height: 104px; display: flex; align-items: center; justify-content: center; }
+.profile-name { font-size: 15px; font-weight: 600; text-align: center; overflow-wrap: anywhere; }
+.profile-initials.avatar { width: 88px; height: 88px; font-size: 30px; }
+/* Logonun yalnızca damla kısmı gösterilir; beyaz zemin karta karışır. */
+.profile-logo { width: 80px; height: 104px; background: url('antalya-aritma.webp') no-repeat; background-size: 724px auto; background-position: -41px -66px; mix-blend-mode: multiply; }
+[data-theme="dark"] .profile-logo { filter: invert(1); mix-blend-mode: screen; }
+.foot-profile { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 4px; margin: -4px; border: 0; border-radius: 9px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.foot-profile:hover { background: var(--hover); }
+.sidebar-foot .who b, .sidebar-foot .who span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

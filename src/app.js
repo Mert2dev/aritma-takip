@@ -9,6 +9,8 @@ const S = {
   settings: { ...DEFAULT_SETTINGS },
   user: '',
   version: '',
+  profiles: [],
+  profileId: null,
   view: 'dashboard',
   selectedId: null,
   search: '',
@@ -220,7 +222,7 @@ function applyTheme(animate) {
 // ---------- Kaydetme ----------
 async function persist() {
   try {
-    await api.save({ customers: S.customers, settings: S.settings });
+    await api.save({ profileId: S.profileId, customers: S.customers, settings: S.settings });
   } catch (e) {
     toast('Kaydedilemedi: ' + e.message);
   }
@@ -260,8 +262,10 @@ function renderFoot() {
   const next = t === 'dark' ? 'light' : 'dark';
   const label = t === 'dark' ? 'Koyu tema' : 'Açık tema';
   $('#sidebar-foot').innerHTML = `
-    <div class="avatar xs" style="--h:${hue(S.user)}">${esc(initials(S.user))}</div>
-    <div class="who"><b>${esc(S.user)}</b><span>${label}</span></div>
+    <button class="foot-profile" data-action="profiles" title="Profil değiştir">
+      <div class="avatar xs" style="--h:${hue(S.user)}">${esc(initials(S.user))}</div>
+      <div class="who"><b>${esc(S.user)}</b><span>${esc(profileName() || label)}</span></div>
+    </button>
     <button class="icon-btn sm" data-action="new-note" title="Yapışkan not ekle (Ctrl+Alt+N)">${icon('sticky', 16)}</button>
     <button class="icon-btn sm" data-action="set-theme" data-value="${next}" title="${t === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'}">
       ${icon(document.documentElement.dataset.theme === 'dark' ? 'moon' : 'sun', 16)}
@@ -672,6 +676,16 @@ function viewSettings() {
 
   const html = `
     <div class="settings stagger">
+      <div>
+        <div class="set-label">Profil</div>
+        <div class="set-group">
+          <div class="set-row">
+            <div class="l">${ic('users', '#0ea5e9')}<div><div class="set-title">${esc(profileName())}</div><div class="set-desc">Her profilin müşterileri, notları ve yedekleri ayrıdır.</div></div></div>
+            <button class="btn btn-secondary" data-action="profiles">Profil değiştir</button>
+          </div>
+        </div>
+      </div>
+
       <div>
         <div class="set-label">Görünüm</div>
         <div class="set-group">
@@ -1319,8 +1333,80 @@ async function resetSettings() {
   toast('Ayarlar varsayılana döndürüldü');
 }
 
+// ---------- Profiller ----------
+const profileName = () => S.profiles.find((p) => p.id === S.profileId)?.name || '';
+
+// required: ilk açılış; bir profil seçilmeden kapatılamaz.
+function showProfiles(required = false) {
+  let el = $('#profiles');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'profiles';
+    el.className = 'profiles';
+    document.body.appendChild(el);
+  }
+  el.dataset.required = required ? '1' : '';
+  el.innerHTML = `
+    <div class="drag-bar"></div>
+    <h2>Profil seç</h2>
+    <p>${S.profiles.length ? 'Hangi profille devam edelim?' : 'Başlamak için bir profil ekle.'}</p>
+    <div class="profile-grid">
+      <button class="profile-card add" data-action="add-profile">
+        <span class="profile-art">${icon('plus', 44, 1.6)}</span>
+        <span class="profile-name">Profil ekle</span>
+      </button>
+      ${S.profiles.map((p) => `
+        <button class="profile-card ${!required && p.id === S.profileId ? 'current' : ''}" data-action="pick-profile" data-id="${esc(p.id)}">
+          <span class="profile-art">${p.legacy
+            ? '<span class="profile-logo" role="img" aria-label="Antalya Arıtma logosu"></span>'
+            : `<span class="avatar profile-initials" style="--h:${hue(p.name)}">${esc(initials(p.name))}</span>`}</span>
+          <span class="profile-name">${esc(p.name)}</span>
+        </button>`).join('')}
+    </div>
+    ${required ? '' : '<button class="btn btn-secondary" data-action="close-profiles">Vazgeç</button>'}`;
+}
+
+function closeProfiles() {
+  $('#profiles')?.remove();
+}
+
+async function pickProfile(id) {
+  // Seçilen zaten açıksa yalnızca ekran kapanır; değilse ana süreç arayüzü yeniden yükler.
+  if (!(await api.selectProfile(id))) closeProfiles();
+}
+
+function openProfileForm() {
+  const wrap = openSheet({
+    title: 'Profil ekle',
+    body: `<div class="fields">${field('Profil adı', 'profileName', '', { span: true, placeholder: 'Örn. İşletme adı', attrs: 'maxlength="40"' })}</div>`,
+    foot: `<button class="btn btn-secondary" data-action="close-sheet">Vazgeç</button><button class="btn btn-primary" data-role="save">Ekle</button>`,
+  });
+  const input = wrap.querySelector('[name=profileName]');
+  let busy = false;
+  const save = async () => {
+    if (busy) return;
+    if (!input.value.trim()) { input.closest('.field').classList.add('error'); input.focus(); return; }
+    busy = true;
+    try {
+      const id = await api.createProfile(input.value);
+      closeSheet(wrap);
+      await pickProfile(id);
+    } catch (e) {
+      busy = false;
+      toast(String(e.message || e).replace(/^.*Error: /, ''));
+    }
+  };
+  wrap.querySelector('[data-role=save]').addEventListener('click', save);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+  setTimeout(() => input.focus(), 80);
+}
+
 // ---------- Tıklama yönetimi ----------
 const actions = {
+  profiles: () => showProfiles(),
+  'pick-profile': (el) => pickProfile(el.dataset.id),
+  'add-profile': () => openProfileForm(),
+  'close-profiles': () => closeProfiles(),
   nav: (el) => {
     if (el.dataset.filter !== undefined) S.filter = el.dataset.filter || 'all';
     go(el.dataset.view);
@@ -1494,6 +1580,14 @@ document.addEventListener('input', (e) => {
 
 document.addEventListener('keydown', (e) => {
   const sheetOpen = !!$('#sheet-root').lastElementChild;
+  const picker = $('#profiles');
+  if (picker) {
+    if (e.key === 'Escape') {
+      if (sheetOpen) closeSheet();
+      else if (!picker.dataset.required) closeProfiles();
+    }
+    return;
+  }
   if (e.key === 'Escape') {
     if (sheetOpen) closeSheet();
     else if (document.activeElement.id === 'search') {
@@ -1563,6 +1657,8 @@ async function init() {
   }
   S.user = res.user;
   S.version = res.version;
+  S.profiles = res.profiles;
+  S.profileId = res.profileId;
   applyTheme(false);
 
   const all = allReminders();
@@ -1570,7 +1666,8 @@ async function init() {
   const soon = all.filter((x) => x.d >= 0 && x.d <= notifyDays()).length;
   const today = all.filter((x) => x.d === 0).length;
   let sub;
-  if (!S.customers.length) sub = 'Hadi ilk müşterini ekleyelim.';
+  if (res.needsProfile) sub = 'Önce bir profil seçelim.';
+  else if (!S.customers.length) sub = 'Hadi ilk müşterini ekleyelim.';
   else if (today) sub = `Bugün ${today} hatırlatman var.`;
   else if (overdue) sub = `${overdue} gecikmiş hatırlatma seni bekliyor.`;
   else if (soon) sub = `Yakında ${soon} hatırlatman var.`;
@@ -1587,8 +1684,15 @@ async function init() {
   render(true);
 
   const splash = $('#splash');
+  if (res.skipSplash) {
+    splash.remove();
+    $('#app').classList.add('ready');
+    toast(`${profileName()} profili açıldı`);
+    return;
+  }
   const finish = () => {
     if (splash.classList.contains('hide')) return;
+    if (res.needsProfile) showProfiles(true);
     splash.classList.add('hide');
     $('#app').classList.add('ready');
     setTimeout(() => splash.remove(), 900);
