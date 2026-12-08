@@ -314,6 +314,12 @@ const doneBtn = (c, r, done) => done
   ? `<button class="btn btn-sm btn-done is-done" title="Geri al" data-action="complete-reminder" data-cid="${c.id}" data-rid="${r.id}">${icon('check', 14, 2.4)}Yapıldı</button>`
   : `<button class="btn btn-sm btn-done" title="Yapıldı olarak işaretle" data-action="complete-reminder" data-cid="${c.id}" data-rid="${r.id}"><span class="ic-off">${icon('circle', 14, 2)}</span><span class="ic-on">${icon('check', 14, 2.4)}</span>Tamamla</button>`;
 
+// Takibi kapat: notunda "başka firmaya yaptırıyor / istemiyor" yazanlarda turuncu yanar.
+const stopBtn = (c, r) => {
+  const h = offHint(c);
+  return `<button class="icon-btn sm stop${h ? ' hint' : ''}" title="${h ? esc('Takibi kapat · Not: ' + noteOf(h)) : 'Takibi kapat (başka yere yaptırıyor, istemiyor…)'}" data-action="stop-reminder" data-cid="${c.id}" data-rid="${r.id}">${icon('power', 15)}</button>`;
+};
+
 function remRow({ c, r, d, done }, i = 0) {
   const st = statusOf(d);
   return `
@@ -332,6 +338,7 @@ function remRow({ c, r, d, done }, i = 0) {
         <button class="icon-btn sm call" title="Ara" data-action="call" data-id="${c.id}">${icon('phone', 15)}</button>` : ''}
         <button class="icon-btn sm" title="Servis kaydı gir" data-action="add-log" data-id="${c.id}">${icon('wrench', 15)}</button>
         <button class="icon-btn sm" title="Ertele" data-action="snooze-reminder" data-cid="${c.id}" data-rid="${r.id}">${icon('alarm', 16)}</button>
+        ${stopBtn(c, r)}
         ${doneBtn(c, r, done)}
       </div>
     </div>`;
@@ -410,6 +417,7 @@ function viewDashboard() {
             <h3>Yaklaşan hatırlatmalar</h3>
             <button class="btn btn-ghost btn-sm" data-action="nav" data-view="reminders">Tümünü gör</button>
           </div>
+          ${offBanner()}
           ${upcoming.length
             ? `<div class="rem-list stagger">${upcoming.map(remRow).join('')}</div>`
             : emptyState('bell', 'Planlı hatırlatma yok', 'Yaklaşan bir filtre değişimi ya da bakım yok.')}
@@ -538,7 +546,17 @@ function customerDetail(c) {
   const pay = PAYMENTS[c.payment];
 
   const reminders = [...(c.reminders || [])].sort((a, b) => a.nextDate.localeCompare(b.nextDate));
-  const remHtml = reminders.length ? reminders.map((r) => {
+  const offHtml = c.serviceOff ? `
+      <div class="rcard off">
+        <div class="rcard-icon">${icon('power', 17)}</div>
+        <div>
+          <div class="t">Bakım takibi kapalı</div>
+          <div class="s">${esc([c.serviceOff.reason, fmtDate(c.serviceOff.date)].filter(Boolean).join(' · '))}</div>
+        </div>
+        <span></span>
+        <div class="acts"><button class="btn btn-sm btn-secondary" data-action="resume-tracking" data-cid="${c.id}">Yeniden aç</button></div>
+      </div>` : '';
+  const remHtml = offHtml + (reminders.length ? reminders.map((r) => {
     const d = daysUntil(r.nextDate);
     const st = statusOf(d);
     let bar = '';
@@ -564,7 +582,7 @@ function customerDetail(c) {
           ${doneBtn(c, r, isDone(r))}
         </div>
       </div>`;
-  }).join('') : `<div class="empty" style="padding:22px 10px"><p>Bu müşteri için hatırlatma yok.</p></div>`;
+  }).join('') : offHtml ? '' : `<div class="empty" style="padding:22px 10px"><p>Bu müşteri için hatırlatma yok.</p></div>`);
 
   const history = [...(c.history || [])].sort((a, b) => b.date.localeCompare(a.date));
   const kindStyle = { install: ['c-green', 'box'], service: ['c-accent', 'check'], info: ['c-purple', 'note'] };
@@ -647,7 +665,7 @@ function viewReminders() {
     ['Daha sonra', 's-ok', (d) => d > 31],
   ];
   let i = 0;
-  const html = all.length ? `<div class="stagger">${groups.map(([title, st, test]) => {
+  const html = all.length ? `<div class="stagger">${offBanner()}${groups.map(([title, st, test]) => {
     const items = all.filter((x) => test(x.d));
     if (!items.length) return '';
     return `
@@ -1108,9 +1126,14 @@ function buildImportPlan(records, months, prev = []) {
     const entries = recs.map(recordToEntry).filter((e) => !old.some((h) => h.date === e.date && flatTr(h.text).startsWith(flatTr(e.label))));
     const lastService = [...recs].reverse().find(resetsService)?.date || null;
     const pending = recs.find((r) => pendingService(r) && (!lastService || r.date > lastService))?.date || null;
-    const rem = planReminder(existing, lastService, pending, months);
-    const state = !existing ? 'new' : entries.length || rem ? 'update' : 'skip';
-    plan.push({ key, recs, last: recs[recs.length - 1], existing, entries, rem, state, on: state !== 'skip' && !wasOff.has(key) });
+    // Son iptal edilen bakımın notunda "başka firmaya yaptırıyor / istemiyor" yazıyorsa takip kapatılır.
+    const offRec = [...recs].reverse().find((r) => pendingService(r) && (!lastService || r.date > lastService) && OFF_NOTE.test(flatTr(r.result)));
+    const off = offRec ? { date: offRec.date, reason: offReason(offRec.result) }
+      : existing?.serviceOff && !(lastService && lastService > existing.serviceOff.date) ? existing.serviceOff : null;
+    const rem = off ? null : planReminder(existing, lastService, pending, months);
+    const newOff = offRec && !(existing?.serviceOff && existing.serviceOff.date >= offRec.date) ? off : null;
+    const state = !existing ? 'new' : entries.length || rem || newOff ? 'update' : 'skip';
+    plan.push({ key, recs, last: recs[recs.length - 1], existing, entries, rem, off: newOff, offShown: off, state, on: state !== 'skip' && !wasOff.has(key) });
   }
   const order = { new: 0, update: 1, skip: 2 };
   return plan.sort((a, b) => order[a.state] - order[b.state] || a.last.name.localeCompare(b.last.name, 'tr'));
@@ -1126,6 +1149,7 @@ function renderImportSheet(wrap) {
   const entryCount = picked.reduce((n, p) => n + p.entries.length, 0);
   const late = picked.filter((p) => p.rem && daysUntil(p.rem.nextDate) < 0).length;
   const soon = picked.filter((p) => p.rem && daysUntil(p.rem.nextDate) >= 0 && daysUntil(p.rem.nextDate) <= 30).length;
+  const offs = picked.filter((p) => p.off).length;
   const monthOpt = (m, label) => `<button type="button" class="${months === m ? 'on' : ''}" data-action="imp-months" data-value="${m}">${label}</button>`;
 
   wrap.querySelector('.sheet-body').innerHTML = `
@@ -1141,13 +1165,14 @@ function renderImportSheet(wrap) {
       <div class="seg">${monthOpt(0, 'Ekleme')}${monthOpt(3, '3 ay')}${monthOpt(6, '6 ay')}${monthOpt(12, '1 yıl')}</div>
     </div>
     ${months && (late || soon) ? `<div class="imp-note">${icon('bell', 14)}<span>${late ? `<b>${late}</b> müşterinin bakım zamanı geçmiş` : ''}${late && soon ? ', ' : ''}${soon ? `<b>${soon}</b> müşterinin bakımı 30 gün içinde` : ''}. İçe aktarınca Hatırlatmalar ekranında görünecekler.</span></div>` : ''}
+    ${offs ? `<div class="imp-note muted">${icon('power', 14)}<span><b>${offs}</b> müşterinin notunda bakımı başka firmaya yaptırdığı ya da istemediği yazıyor; bunlara hatırlatma kurulmayacak.</span></div>` : ''}
     <div class="imp-list">
       ${plan.map((p, i) => {
         const [label, cls] = IMP_STATE[p.state];
         const d = p.rem ? daysUntil(p.rem.nextDate) : null;
         const remLine = p.rem
           ? `<span class="imp-rem ${statusOf(d)}">${icon('bell', 12, 2)}${esc(p.rem.target?.title || 'Filtre değişimi')}: ${fmtDate(p.rem.nextDate, 'short')} · ${relLabel(d)}</span>`
-          : '';
+          : p.offShown ? `<span class="imp-rem off">${icon('power', 12, 2)}Takip kapalı: ${esc(p.offShown.reason)}</span>` : '';
         return `<button type="button" class="imp-row ${p.on ? 'on' : ''}" data-action="imp-toggle" data-i="${i}">
           <span class="imp-check">${p.on ? icon('check', 12, 3) : ''}</span>
           <span class="imp-main">
@@ -1229,6 +1254,11 @@ function applyPdfImport(wrap) {
       S.customers.push(c);
       added += 1;
     }
+    if (p.off) {
+      const main = mainReminder(c);
+      if (main) c.reminders = c.reminders.filter((r) => r !== main);
+      c.serviceOff = p.off;
+    } else if (p.rem && c.serviceOff) delete c.serviceOff;
     applyReminderPlan(c, p.rem);
   }
   closeSheet(wrap);
@@ -1523,6 +1553,7 @@ function openServiceSheet(cid = null) {
       rem = target && c.reminders.find((r) => r.id === target.id);
       if (rem) { Object.assign(rem, data); delete rem.doneUndo; }
       else c.reminders.push(rem = { id: uid(), preset: months ? (type?.key === 'bakim' ? 'bakim' : 'filtre') : null, ...data });
+      if (months) delete c.serviceOff;
     }
     c.updatedAt = new Date().toISOString();
 
@@ -1593,6 +1624,115 @@ function snoozeReminder(cid, rid) {
     closeSheet(wrap);
     withUndo(() => { r.nextDate = input.value; }, () => `Ertelendi · ${fmtDate(r.nextDate, 'short')}`);
   });
+}
+
+// ---------- Bakım takibini kapatma ----------
+// Müşteri bakımı başka yere yaptırıyor ya da istemiyorsa hatırlatma kaldırılır, sebep servis geçmişine yazılır.
+const STOP_REASONS = ['Başka firmaya yaptırıyor', 'Bakım istemiyor', 'Cihazı söktürdü', 'Ulaşılamıyor'];
+const OFF_NOTE = /baska(bir)?firma|firmaya|firmaile|yaptirmis|istemiyor|istemedi|vazgec|pahalibuldu/;
+const offReason = (note) => (/firma|yaptirmis/.test(flatTr(note)) ? STOP_REASONS[0] : STOP_REASONS[1]);
+const noteOf = (h) => sentenceTr(String(h.text).split(' — ').slice(1).join(' — ') || h.text);
+// Takibi açık ama son kaydı "iptal" edilmiş, notunda başka firmaya yaptırdığı / istemediği yazan bakım.
+function offHint(c) {
+  if (c.serviceOff || !mainReminder(c)) return null;
+  const h = (c.history || []).reduce((a, b) => (!a || b.date >= a.date ? b : a), null);
+  if (!h) return null;
+  const t = flatTr(h.text);
+  return t.includes('bakim') && t.includes('iptal') && OFF_NOTE.test(t.split('iptal').slice(1).join('')) ? h : null;
+}
+const offCandidates = () => S.customers.filter((c) => offHint(c));
+
+function offBanner() {
+  const n = offCandidates().length;
+  return n ? `<button class="off-banner" data-action="review-offs">${icon('power', 15)}<span><b>${n} müşterinin</b> son notunda bakımı başka firmaya yaptırdığı ya da istemediği yazıyor.</span><span class="go">Gözden geçir</span></button>` : '';
+}
+
+function stopTracking(c, r, reason) {
+  c.reminders = c.reminders.filter((x) => x.id !== r.id);
+  if (r.months > 0) c.serviceOff = { date: todayISO(), reason };
+  (c.history = c.history || []).push({ id: uid(), date: todayISO(), kind: 'info', text: `${r.title} takibi kapatıldı${reason ? ` — ${reason}` : ''}` });
+  c.updatedAt = new Date().toISOString();
+}
+
+function openStopSheet(cid, rid) {
+  const c = findC(cid);
+  const r = c?.reminders?.find((x) => x.id === rid);
+  if (!r) return;
+  const h = offHint(c);
+  let reason = h ? offReason(h.text) : '';
+  const wrap = openSheet({
+    title: `${c.name} · Takibi kapat`,
+    body: `
+      <div class="svc">
+        <p style="margin:0 0 12px;color:var(--text-2);font-size:13px">“${esc(r.title)}” hatırlatması kaldırılır ve sebebi servis geçmişine yazılır. İstediğin zaman müşteri sayfasından yeniden açabilirsin.</p>
+        ${h ? `<div class="imp-note muted">${icon('note', 14)}<span><b>${fmtDate(h.date, 'short')} notu:</b> ${esc(noteOf(h))}</span></div>` : ''}
+        <div class="svc-h">Neden?</div>
+        <div class="svc-types two">
+          ${STOP_REASONS.map((t) => `<button type="button" class="svc-type${reason === t ? ' on' : ''}" data-role="reason" data-value="${esc(t)}"><span>${esc(t)}</span></button>`).join('')}
+          <button type="button" class="svc-type other" data-role="reason" data-value=""><span>Başka bir sebep…</span></button>
+        </div>
+        <div class="svc-sec" data-role="other" hidden>${field('Sebep', 'reason', '', { placeholder: 'Örn. taşındı' })}</div>
+      </div>`,
+    foot: `<button class="btn btn-secondary" data-action="close-sheet">Vazgeç</button><button class="btn btn-primary" data-role="save">${icon('power', 14)}Takibi kapat</button>`,
+  });
+  const other = wrap.querySelector('[data-role=other]');
+  const input = wrap.querySelector('[name=reason]');
+  wrap.querySelectorAll('[data-role=reason]').forEach((b) => b.addEventListener('click', () => {
+    wrap.querySelectorAll('[data-role=reason]').forEach((x) => x.classList.toggle('on', x === b));
+    reason = b.dataset.value;
+    other.hidden = !b.classList.contains('other');
+    if (!other.hidden) setTimeout(() => input?.focus(), 30);
+  }));
+  wrap.querySelector('[data-role=save]').addEventListener('click', () => {
+    const why = other.hidden ? reason : input.value.trim();
+    closeSheet(wrap);
+    withUndo(() => stopTracking(c, r, why), `${c.name} · takip kapatıldı`);
+  });
+}
+
+function openOffReview() {
+  const list = offCandidates().map((c) => ({ c, h: offHint(c), on: true }));
+  if (!list.length) return;
+  const wrap = openSheet({
+    title: 'Takibi kapatılacak müşteriler',
+    size: 'wide',
+    body: '',
+    foot: `<span class="hint" style="margin:0">Hatırlatmaları kaldırılır, sebep geçmişlerine yazılır.</span><span class="spacer"></span>
+           <button class="btn btn-secondary" data-action="close-sheet">Vazgeç</button>
+           <button class="btn btn-primary" data-role="save"></button>`,
+  });
+  const btn = wrap.querySelector('[data-role=save]');
+  const draw = () => {
+    wrap.querySelector('.sheet-body').innerHTML = `<div class="imp-list">${list.map((x, i) => `
+      <button type="button" class="imp-row ${x.on ? 'on' : ''}" data-i="${i}">
+        <span class="imp-check">${x.on ? icon('check', 12, 3) : ''}</span>
+        <span class="imp-main">
+          <span class="imp-name">${esc(x.c.name)}</span>
+          <span class="imp-sub">${fmtDate(x.h.date, 'short')} · ${esc(noteOf(x.h))}</span>
+        </span>
+        <span class="imp-state">${esc(offReason(x.h.text))}</span>
+      </button>`).join('')}</div>`;
+    wrap.querySelectorAll('.imp-row').forEach((b) => b.addEventListener('click', () => { list[b.dataset.i].on = !list[b.dataset.i].on; draw(); }));
+    const n = list.filter((x) => x.on).length;
+    btn.disabled = !n;
+    btn.textContent = n ? `${n} müşterinin takibini kapat` : 'Seçili müşteri yok';
+  };
+  draw();
+  btn.addEventListener('click', () => {
+    const picked = list.filter((x) => x.on);
+    closeSheet(wrap);
+    withUndo(() => picked.forEach(({ c, h }) => stopTracking(c, mainReminder(c), offReason(h.text))), `${picked.length} müşterinin takibi kapatıldı`);
+  });
+}
+
+function resumeTracking(cid) {
+  const c = findC(cid);
+  if (!c) return;
+  withUndo(() => {
+    delete c.serviceOff;
+    const m = serviceMonths() || 6;
+    if (!mainReminder(c)) (c.reminders = c.reminders || []).push({ id: uid(), preset: 'filtre', title: 'Filtre değişimi', months: m, nextDate: addMonths(todayISO(), m), lastDone: null });
+  }, 'Bakım takibi yeniden açıldı');
 }
 
 // ---------- Ayarlar ----------
@@ -1725,6 +1865,9 @@ const actions = {
   },
   'complete-reminder': (el) => completeReminder(el.dataset.cid, el.dataset.rid),
   'snooze-reminder': (el) => snoozeReminder(el.dataset.cid, el.dataset.rid),
+  'stop-reminder': (el) => openStopSheet(el.dataset.cid, el.dataset.rid),
+  'review-offs': () => openOffReview(),
+  'resume-tracking': (el) => resumeTracking(el.dataset.cid),
   'add-reminder': (el) => openReminderSheet(el.dataset.cid),
   'edit-reminder': (el) => openReminderSheet(el.dataset.cid, el.dataset.rid),
   'add-log': (el) => openServiceSheet(el.dataset.id),

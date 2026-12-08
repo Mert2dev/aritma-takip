@@ -735,3 +735,18 @@ body.quiet .stagger > *, body.quiet .bar i, body.quiet .badge { animation: none;
 .svc-back { margin-top: 8px; }
 
 .tl-amt { display: inline-block; margin-left: 4px; padding: 1px 7px; border-radius: 999px; background: var(--green-soft); color: var(--green-text); font-size: 11.5px; font-weight: 600; white-space: nowrap; vertical-align: 1px; }
+
+/* Bakım takibini kapatma */
+.icon-btn.stop.hint { color: var(--orange-text); background: var(--orange-soft); }
+.off-banner { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 12px; padding: 10px 14px; border: 0; border-radius: 12px; background: var(--orange-soft); color: var(--orange-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: filter .15s, transform .1s; }
+.off-banner:hover { filter: brightness(.97); }
+.off-banner:active { transform: scale(.995); }
+.off-banner .i { flex: none; }
+.off-banner span:not(.go) { flex: 1; }
+.off-banner .go { flex: none; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.card .off-banner { margin: 0 0 10px; }
+.imp-note.muted { background: var(--hover); color: var(--text-2); }
+.imp-rem.off { color: var(--text-3, var(--text-2)); }
+.svc-types.two { grid-template-columns: repeat(2, 1fr); }
+.rcard.off .rcard-icon { background: var(--hover); color: var(--text-2); }
+.rcard.off .t { color: var(--text-2); }
