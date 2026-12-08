@@ -753,3 +753,19 @@ body.quiet .stagger > *, body.quiet .bar i, body.quiet .badge { animation: none;
 .svc-types.two { grid-template-columns: repeat(2, 1fr); }
 .rcard.off .rcard-icon { background: var(--hover); color: var(--text-2); }
 .rcard.off .t { color: var(--text-2); }
+
+/* Kontrol durumu */
+.unv-tag { display: inline-block; width: 7px; height: 7px; margin-left: 6px; vertical-align: 2px; border-radius: 50%; border: 1.5px solid var(--text-3, var(--text-2)); opacity: .7; }
+.verify-bar { display: flex; align-items: center; gap: 10px; margin: 10px 0 16px; padding: 10px 12px 10px 14px; border-radius: 12px; background: var(--orange-soft); color: var(--orange-text); font-size: 12.5px; }
+.verify-bar .i { flex: none; }
+.verify-bar span { flex: 1; }
+.verify-bar .btn { flex: none; }
+.verify-card { display: flex; align-items: center; gap: 14px; width: 100%; margin-bottom: 18px; padding: 14px 18px; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.verify-card .grow { flex: 1; min-width: 0; }
+.verify-card .vc-title { font-size: 13.5px; }
+.verify-card .vc-title b { font-weight: 700; }
+.verify-card .bar { margin: 7px 0 5px; }
+.verify-card .vc-sub { font-size: 12px; color: var(--text-2); }
+.verify-card .vc-go { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--accent); }
+.verify-card .bar { max-width: none; }
+.list-head .seg button { padding-left: 4px; padding-right: 4px; white-space: nowrap; }

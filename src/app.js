@@ -163,6 +163,11 @@ function nextReminder(c) {
   return (c.reminders || []).filter((r) => r.nextDate && !(isDone(r) && !(r.months > 0))).map((r) => ({ r, d: daysUntil(r.nextDate) })).sort((a, b) => a.d - b.d)[0];
 }
 
+// ---------- Kontrol durumu ----------
+// Dosyadan gelen müşteri, biri bilgilerine bakana (düzenleme, servis kaydı, tamamlama) kadar "kontrol edilmedi" sayılır.
+const isUnverified = (c) => !!c.imported && !c.verified;
+const markVerified = (c) => { if (c && !c.verified) c.verified = todayISO(); };
+
 // ---------- İkonlar ----------
 const ICONS = {
   grid: '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
@@ -373,6 +378,24 @@ function weekStrip(all) {
   return `<div class="week">${days}</div>`;
 }
 
+function verifyCard() {
+  const imported = S.customers.filter((c) => c.imported);
+  const left = imported.filter(isUnverified).length;
+  if (!left) return '';
+  const done = imported.length - left;
+  const pct = Math.round((done / imported.length) * 100);
+  return `
+    <button class="card verify-card" data-action="nav" data-view="customers" data-filter="unverified">
+      <div class="stat-icon c-purple">${icon('check', 18, 2.2)}</div>
+      <div class="grow">
+        <div class="vc-title">Dosyadan gelen <b>${imported.length}</b> müşteriden <b>${done}</b> tanesi kontrol edildi</div>
+        <div class="bar"><i class="s-ok" style="width:${Math.max(pct, 2)}%"></i></div>
+        <div class="vc-sub">Servis kaydı girdikçe ya da bilgilerini düzenledikçe kendiliğinden onaylanırlar.</div>
+      </div>
+      <span class="vc-go">${left} kaldı${icon('chevron', 14)}</span>
+    </button>`;
+}
+
 function viewDashboard() {
   const all = allReminders();
   const overdue = all.filter((x) => x.d < 0).length;
@@ -411,6 +434,7 @@ function viewDashboard() {
         ${stat('alert', 'c-red', overdue, 'Geciken hatırlatma', 'reminders')}
         ${stat('trend', 'c-green', monthNew, 'Bu ayki kurulum', 'customers')}
       </div>
+      ${verifyCard()}
       <div class="dash-grid">
         <div class="card">
           <div class="card-head">
@@ -458,7 +482,8 @@ function filteredCustomers() {
       trLower([c.name, c.phone, c.email, c.city, c.district, c.address, c.product, c.serial, c.notes].join(' ')).includes(q)
       || (qd.length >= 3 && digits(c.phone).includes(qd)));
   }
-  if (S.filter !== 'all') {
+  if (S.filter === 'unverified') list = list.filter(isUnverified);
+  else if (S.filter !== 'all') {
     list = list.filter((c) => {
       const n = nextReminder(c);
       if (!n) return false;
@@ -473,14 +498,15 @@ function viewCustomers() {
   if (!list.find((c) => c.id === S.selectedId)) S.selectedId = list[0]?.id || null;
   const sel = findC(S.selectedId);
 
-  const counts = { all: 0, soon: 0, overdue: 0 };
+  const counts = { all: 0, soon: 0, overdue: 0, unverified: 0 };
   for (const c of S.customers) {
     counts.all += 1;
+    if (isUnverified(c)) counts.unverified += 1;
     const n = nextReminder(c);
     if (n && n.d < 0) counts.overdue += 1;
     else if (n && n.d <= notifyDays()) counts.soon += 1;
   }
-  const seg = (k, label) => `<button class="${S.filter === k ? 'on' : ''}" data-action="filter" data-value="${k}">${label}${counts[k] ? ` <span class="n">${counts[k]}</span>` : ''}</button>`;
+  const seg = (k, label) => `<button class="${S.filter === k ? 'on' : ''}" data-action="filter" data-value="${k}">${label}${counts[k] && k !== 'all' ? ` <span class="n">${counts[k]}</span>` : ''}</button>`;
 
   let lastLetter = '';
   const items = list.map((c) => {
@@ -493,7 +519,7 @@ function viewCustomers() {
       <button class="c-item ${c.id === S.selectedId ? 'selected' : ''}" data-action="select-customer" data-id="${c.id}">
         ${avatar(c)}
         <div class="c-meta">
-          <div class="c-name">${esc(c.name)}</div>
+          <div class="c-name">${esc(c.name)}${isUnverified(c) ? '<span class="unv-tag" title="Dosyadan geldi, henüz kontrol edilmedi"></span>' : ''}</div>
           <div class="c-sub">${esc([c.product, c.district || c.city].filter(Boolean).join(' · ') || fmtPhone(c.phone) || '—')}</div>
         </div>
         ${st && st !== 's-ok' ? `<span class="dot ${st}"></span>` : ''}
@@ -510,7 +536,7 @@ function viewCustomers() {
   const html = `
     <div class="split">
       <div class="list-pane">
-        <div class="list-head"><div class="seg">${seg('all', 'Tümü')}${seg('soon', 'Yaklaşan')}${seg('overdue', 'Geciken')}</div></div>
+        <div class="list-head"><div class="seg">${seg('all', 'Tümü')}${seg('soon', 'Yaklaşan')}${seg('overdue', 'Geciken')}${counts.unverified || S.filter === 'unverified' ? seg('unverified', 'Kontrol') : ''}</div></div>
         <div class="list-scroll" data-scroll="list">${items}${listEmpty}</div>
       </div>
       <div class="detail-pane" data-scroll="detail">
@@ -611,6 +637,12 @@ function customerDetail(c) {
         </div>
       </div>
 
+      ${isUnverified(c) ? `
+      <div class="verify-bar">
+        ${icon('alert', 15)}
+        <span><b>Kontrol edilmedi.</b> Bu müşteri dosyadan geldi; bilgilerini bir gözden geçir. Servis kaydı girince ya da düzenleyince kendiliğinden onaylanır.</span>
+        <button class="btn btn-sm btn-secondary" data-action="verify-customer" data-id="${c.id}">${icon('check', 14, 2.4)}Kontrol ettim</button>
+      </div>` : ''}
       <div class="quick">
         <button class="qa" data-action="call" data-id="${c.id}" ${c.phone ? '' : 'disabled'}>${icon('phone', 20)}Ara</button>
         <button class="qa wa" data-action="whatsapp" data-id="${c.id}" ${c.phone ? '' : 'disabled'}>${icon('message', 20)}WhatsApp</button>
@@ -1032,6 +1064,7 @@ function saveCustomer() {
   }
 
   const isNew = !f.id;
+  markVerified(c);
   closeSheet(f.wrap);
   S.selectedId = c.id;
   S.filter = 'all';
@@ -1555,6 +1588,7 @@ function openServiceSheet(cid = null) {
       else c.reminders.push(rem = { id: uid(), preset: months ? (type?.key === 'bakim' ? 'bakim' : 'filtre') : null, ...data });
       if (months) delete c.serviceOff;
     }
+    markVerified(c);
     c.updatedAt = new Date().toISOString();
 
     closeSheet(wrap);
@@ -1582,6 +1616,7 @@ function completeReminder(cid, rid) {
     c.history = (c.history || []).filter((h) => h.id !== u.histId);
     r.nextDate = u.prevNext;
     r.lastDone = u.prevLast;
+    if (u.verify) delete c.verified;
     delete r.doneUndo;
     persist();
     render();
@@ -1590,7 +1625,8 @@ function completeReminder(cid, rid) {
   }
   const t = todayISO();
   const histId = uid();
-  r.doneUndo = { date: t, histId, prevNext: r.nextDate, prevLast: r.lastDone || null };
+  r.doneUndo = { date: t, histId, prevNext: r.nextDate, prevLast: r.lastDone || null, ...(c.verified ? {} : { verify: true }) };
+  markVerified(c);
   (c.history = c.history || []).push({ id: histId, date: t, text: `${r.title} yapıldı`, kind: 'service' });
   if (r.months > 0) {
     r.lastDone = t;
@@ -1650,6 +1686,7 @@ function offBanner() {
 function stopTracking(c, r, reason) {
   c.reminders = c.reminders.filter((x) => x.id !== r.id);
   if (r.months > 0) c.serviceOff = { date: todayISO(), reason };
+  markVerified(c);
   (c.history = c.history || []).push({ id: uid(), date: todayISO(), kind: 'info', text: `${r.title} takibi kapatıldı${reason ? ` — ${reason}` : ''}` });
   c.updatedAt = new Date().toISOString();
 }
@@ -1865,6 +1902,10 @@ const actions = {
   },
   'complete-reminder': (el) => completeReminder(el.dataset.cid, el.dataset.rid),
   'snooze-reminder': (el) => snoozeReminder(el.dataset.cid, el.dataset.rid),
+  'verify-customer': (el) => {
+    const c = findC(el.dataset.id);
+    if (c) withUndo(() => markVerified(c), `${c.name} · kontrol edildi`);
+  },
   'stop-reminder': (el) => openStopSheet(el.dataset.cid, el.dataset.rid),
   'review-offs': () => openOffReview(),
   'resume-tracking': (el) => resumeTracking(el.dataset.cid),
