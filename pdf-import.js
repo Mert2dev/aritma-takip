@@ -22,7 +22,7 @@ const COLUMNS = [
 ];
 
 const trUpper = (s) => String(s).toLocaleUpperCase('tr-TR');
-const titleTr = (s) => String(s).toLocaleLowerCase('tr-TR').replace(/(^|\s)(\S)/g, (_m, a, b) => a + b.toLocaleUpperCase('tr-TR'));
+const titleTr = (s) => String(s).toLocaleLowerCase('tr-TR').replace(/(^|[\s(/])([^\s(/])/g, (_m, a, b) => a + b.toLocaleUpperCase('tr-TR'));
 
 const DISTRICTS = {
   MURATPASA: 'Muratpaşa', KONYAALTI: 'Konyaaltı', KEPEZ: 'Kepez', DOSEMEALTI: 'Döşemealtı',

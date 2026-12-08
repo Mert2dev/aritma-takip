@@ -24,7 +24,7 @@ const UPDATE_EVERY_MS = 10 * 60 * 1000;
 const REPO = require('./package.json').githubRepo;
 const INSTALLER_RE = /^AritmaTakip-Kurulum-(\d+)\.(\d+)\.(\d+)\.exe$/i;
 
-const DEFAULT_SETTINGS = { theme: 'light', notifyDaysBefore: 7, startAtLogin: false, closeToTray: true };
+const DEFAULT_SETTINGS = { theme: 'light', notifyDaysBefore: 7, serviceMonths: 6, startAtLogin: false, closeToTray: true };
 
 let data;
 let profiles = { list: [], activeId: null, chosen: false };

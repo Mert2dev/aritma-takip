@@ -2,7 +2,7 @@
 
 // `api` preload.js tarafından global olarak tanımlanır (window.api).
 
-const DEFAULT_SETTINGS = { theme: 'light', notifyDaysBefore: 7, startAtLogin: false, closeToTray: true };
+const DEFAULT_SETTINGS = { theme: 'light', notifyDaysBefore: 7, serviceMonths: 6, startAtLogin: false, closeToTray: true };
 
 const S = {
   customers: [],
@@ -31,8 +31,6 @@ const INTERVALS = [
 ];
 
 const PAYMENTS = { paid: ['Ödendi', 's-ok'], installment: ['Taksitli', 's-soon'], pending: ['Bekliyor', 's-overdue'] };
-
-const LOG_PRESETS = ['Filtre değiştirildi', 'Bakım yapıldı', 'Arıza / servis', 'Ödeme alındı', 'Telefonla görüşüldü'];
 
 // ---------- Küçük yardımcılar ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -307,7 +305,9 @@ function go(view, animate = true) {
   render(animate);
 }
 
-const newCustomerBtn = `<button class="btn btn-primary" data-action="new-customer">${icon('plus', 15, 2.2)}Yeni Müşteri</button>`;
+const newCustomerBtn = `<button class="btn btn-primary" data-action="new-customer" title="Yeni müşteri (Ctrl+N)">${icon('plus', 15, 2.2)}Yeni Müşteri</button>`;
+const serviceBtn = `<button class="btn btn-secondary" data-action="new-service" title="Servis kaydı ekle (Ctrl+K)">${icon('wrench', 15)}Servis Kaydı</button>`;
+const mainActions = serviceBtn + newCustomerBtn;
 
 // Hatırlatma satırı (Genel Bakış ve Hatırlatmalar ekranı)
 const doneBtn = (c, r, done) => done
@@ -330,6 +330,7 @@ function remRow({ c, r, d, done }, i = 0) {
       <div class="rem-actions">
         ${c.phone ? `<button class="icon-btn sm wa" title="WhatsApp mesajı" data-action="whatsapp" data-id="${c.id}" data-rid="${r.id}">${icon('message', 16)}</button>
         <button class="icon-btn sm call" title="Ara" data-action="call" data-id="${c.id}">${icon('phone', 15)}</button>` : ''}
+        <button class="icon-btn sm" title="Servis kaydı gir" data-action="add-log" data-id="${c.id}">${icon('wrench', 15)}</button>
         <button class="icon-btn sm" title="Ertele" data-action="snooze-reminder" data-cid="${c.id}" data-rid="${r.id}">${icon('alarm', 16)}</button>
         ${doneBtn(c, r, done)}
       </div>
@@ -370,7 +371,8 @@ function viewDashboard() {
   const overdue = all.filter((x) => x.d < 0).length;
   const soon = all.filter((x) => x.d >= 0 && x.d <= notifyDays()).length;
   const month = todayISO().slice(0, 7);
-  const monthNew = S.customers.filter((c) => (c.installDate || c.createdAt || '').slice(0, 7) === month).length;
+  // İçe aktarılan müşteriler yalnızca montaj tarihleriyle sayılır, eklenme günüyle değil.
+  const monthNew = S.customers.filter((c) => (c.installDate || (c.imported ? '' : c.createdAt) || '').slice(0, 7) === month).length;
   // Tarih ne kadar ileride olursa olsun en yakın 20 hatırlatma (gecikenler en üstte).
   const upcoming = allReminders(true).slice(0, 20);
   const recent = [...S.customers].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, 6);
@@ -436,7 +438,7 @@ function viewDashboard() {
       </div>
     </div>`;
 
-  return { html, sub: 'Bugün neler var bir bakalım', actions: newCustomerBtn };
+  return { html, sub: 'Bugün neler var bir bakalım', actions: mainActions };
 }
 
 function filteredCustomers() {
@@ -511,7 +513,7 @@ function viewCustomers() {
     </div>`;
 
   const sub = S.search ? `${list.length} sonuç` : `${S.customers.length} kayıtlı müşteri`;
-  return { html, sub, actions: newCustomerBtn };
+  return { html, sub, actions: mainActions };
 }
 
 function infoRow(k, v, muted = false) {
@@ -571,7 +573,7 @@ function customerDetail(c) {
     return `
       <div class="tl-item">
         <div class="tl-dot ${cls}">${icon(ic, 12, 2.2)}</div>
-        <div class="txt selectable">${esc(h.text)}</div>
+        <div class="txt selectable">${esc(h.text)}${h.amount ? ` <span class="tl-amt">${fmtMoney(h.amount)}</span>` : ''}</div>
         <div class="when">${fmtDate(h.date, 'short')}</div>
         <button class="icon-btn sm danger" title="Kaydı sil" data-action="delete-log" data-cid="${c.id}" data-hid="${h.id}">${icon('x', 14)}</button>
       </div>`;
@@ -654,13 +656,13 @@ function viewReminders() {
         <div class="card"><div class="rem-list" style="padding:0">${items.map((x) => remRow(x, i++)).join('')}</div></div>
       </div>`;
   }).join('')}</div>`
-    : `<div class="card">${emptyState('bell', 'Hatırlatma yok', 'Müşteri eklerken 6 aylık filtre ya da yıllık bakım hatırlatması seçebilirsin.', newCustomerBtn)}</div>`;
+    : `<div class="card">${emptyState('bell', 'Hatırlatma yok', 'Müşteri eklerken ya da servis kaydı girerken sonraki bakım için hatırlatma kurabilirsin.', newCustomerBtn)}</div>`;
 
   const due = dueReminders().length;
   return {
     html,
     sub: due ? `${due} hatırlatma ilgilenmeni bekliyor` : `${all.length} planlı hatırlatma`,
-    actions: `<button class="btn btn-secondary" data-action="check-now">${icon('bell', 15)}Bildirim gönder</button>`,
+    actions: `<button class="btn btn-ghost" data-action="check-now">${icon('bell', 15)}Bildirim gönder</button>${mainActions}`,
   };
 }
 
@@ -697,8 +699,12 @@ function viewSettings() {
       </div>
 
       <div>
-        <div class="set-label">Bildirimler</div>
+        <div class="set-label">Hatırlatmalar</div>
         <div class="set-group">
+          <div class="set-row">
+            <div class="l">${ic('wrench', '#0ea5e9')}<div><div class="set-title">Bakım ne sıklıkla yapılıyor?</div><div class="set-desc">Servis kaydı girerken ve listeden içe aktarırken sonraki bakım bu kadar sonraya kurulur.</div></div></div>
+            <div class="seg">${[[3, '3 ay'], [6, '6 ay'], [12, '1 yıl']].map(([n, l]) => `<button class="${serviceMonths() === n ? 'on' : ''}" data-action="set-setting" data-key="serviceMonths" data-value="${n}">${l}</button>`).join('')}</div>
+          </div>
           <div class="set-row">
             <div class="l">${ic('bell', '#ff3b30')}<div><div class="set-title">Ne kadar önce haber vereyim?</div><div class="set-desc">Hatırlatma tarihine bu kadar gün kala bildirim gelir.</div></div></div>
             <div class="seg">${[1, 3, 7, 14, 30].map(dayOpt).join('')}</div>
@@ -1017,27 +1023,76 @@ function saveCustomer() {
   toast(isNew ? `${name} eklendi` : 'Değişiklikler kaydedildi');
 }
 
-// ---------- PDF'ten içe aktarma ----------
+// ---------- PDF / Excel'den içe aktarma ----------
+// Servis listesindeki her satır bir işlemdir (montaj, bakım, arıza…). Aynı telefon (yoksa aynı ad) tek müşteri sayılır.
+// Bakım sayacı: son montaj / bakım tarihine bakım aralığı eklenir; bu tarih geçmişse hatırlatma "gecikti" olarak görünür.
+const flatTr = (s) => trLower(s).replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c').replace(/[^a-z0-9]/g, '');
 const KIND_LABELS = {
-  MONTAJ: 'Montaj', 'ANLASMALI MONTAJ': 'Anlaşmalı montaj', '2.MONTAJ': '2. montaj', '2.MONTAJ+ BAKIM': '2. montaj + bakım',
-  BAKIM: 'Bakım', 'ANLASMALI BAKIM': 'Anlaşmalı bakım', ARIZA: 'Arıza', KESIF: 'Keşif', MUSLUK: 'Musluk',
-  'CIHAZ TASIMA': 'Cihaz taşıma', 'SEBIL MONTAJI': 'Şebil montajı', 'SEPIL ARATI KURULUM U': 'Şebil kurulumu',
+  montaj: 'Montaj', anlasmalimontaj: 'Anlaşmalı montaj', '2montaj': '2. montaj', '2montajbakim': '2. montaj + bakım',
+  bakim: 'Bakım', anlasmalibakim: 'Anlaşmalı bakım', ariza: 'Arıza', kesif: 'Keşif', musluk: 'Musluk',
+  cihaztasima: 'Cihaz taşıma', sebilmontaji: 'Sebil montajı', sepilaratikurulumu: 'Sebil kurulumu', servis: 'Servis',
+  sukacagi: 'Su kaçağı', sugelmiyor: 'Su gelmiyor', sokum: 'Söküm', sukirecli: 'Su kireçli', suyuntadikotu: 'Suyun tadı kötü',
+  recinedegisimi: 'Reçine değişimi', tankdegisimi: 'Tank değişimi', ugransin: 'Uğransın',
 };
-const kindLabel = (k) => KIND_LABELS[k] || (trLower(k).charAt(0).toLocaleUpperCase('tr-TR') + trLower(k).slice(1));
+const sentenceTr = (s) => { const t = trLower(s).trim(); return t ? t[0].toLocaleUpperCase('tr-TR') + t.slice(1) : ''; };
+const kindLabel = (k) => KIND_LABELS[flatTr(k)] || sentenceTr(k);
 const phoneKey = (p) => digits(p).slice(-10);
 const importKey = (x) => (digits(x.phone).length >= 10 ? `p${phoneKey(x.phone)}` : `n${trLower(x.name).replace(/\s+/g, ' ').trim()}`);
-const isInstallKind = (k) => /^(ANLASMALI )?MONTAJ$/.test(k);
-const wantsReminder = (r) => /^(ANLASMALI )?(MONTAJ|BAKIM)$/.test(r.kind) && !/İPTAL|IPTAL/.test(trUpper(r.status));
-const trUpper = (s) => String(s ?? '').toLocaleUpperCase('tr-TR');
+const isCancelled = (r) => flatTr(r.status).includes('iptal');
+const isInstallKind = (k) => ['montaj', 'anlasmalimontaj'].includes(flatTr(k));
+// Filtre / bakım sayacını baştan başlatan işlemler: montaj, adında "bakım" geçen her işlem ya da sonucu "bakım yapıldı" olanlar.
+const resetsService = (r) => !isCancelled(r) && (isInstallKind(r.kind) || flatTr(r.kind).includes('bakim') || flatTr(r.status).includes('bakim'));
+// İptal edilen bakım: bakım zamanı gelmiş ama yapılamamış demektir; hatırlatma o tarihte (gecikmiş olarak) açık kalır.
+const pendingService = (r) => isCancelled(r) && flatTr(r.kind).includes('bakim');
+const cleanNote = (s) => String(s || '').replace(/^\s*OK\s*[.,:]?\s*/i, '').trim();
+// "LG 7A 2.2 POMPASIZ MONTAJ (MUSAB YAPACAK)" → "LG 7A 2.2 POMPASIZ"
+const cleanProduct = (s) => String(s || '').replace(/\([^)]*\)/g, ' ').replace(/(^|\s)(2\.\s*)?MONTAJI?(?=\s|$)/gi, ' ').replace(/\s+/g, ' ').trim();
 
-function recordToEntry(r) {
-  const prod = r.product && trUpper(r.product) !== r.kind ? ` · ${r.product}` : '';
-  const res = r.result ? ` — ${r.result}` : '';
-  const label = kindLabel(r.kind) || 'Kayıt';
-  return { date: r.date, text: `${label}${prod}${res}`, kind: isInstallKind(r.kind) ? 'install' : 'service' };
+function recAmount(r) {
+  if (Number(r.amount) > 0) return Number(r.amount);
+  const m = /(\d{1,3}(?:\.\d{3})+|\d{3,6})\s*TL/i.exec(r.result || '');
+  return m ? Number(m[1].replace(/\./g, '')) : 0;
 }
 
-function buildImportPlan(records) {
+function recordToEntry(r) {
+  const label = kindLabel(r.kind) || 'Servis';
+  const product = cleanProduct(r.product);
+  const prod = product && flatTr(product) !== flatTr(r.kind) && flatTr(product) !== flatTr(label) ? ` · ${product}` : '';
+  const res = cleanNote(r.result);
+  const cancelled = isCancelled(r);
+  return {
+    date: r.date,
+    text: `${label}${cancelled ? ' (iptal)' : ''}${prod}${res ? ` — ${res}` : ''}`,
+    kind: cancelled ? 'info' : isInstallKind(r.kind) ? 'install' : 'service',
+    amount: cancelled ? 0 : recAmount(r),
+    label,
+  };
+}
+
+// Müşterinin periyodik bakım hatırlatması (varsa): önce filtre/bakım hazır ayarları, yoksa ilk tekrarlayan hatırlatma.
+const mainReminder = (c) => (c?.reminders || []).find((r) => r.months > 0 && (r.preset === 'filtre' || r.preset === 'bakim'))
+  || (c?.reminders || []).find((r) => r.months > 0);
+const serviceMonths = () => Number(S.settings.serviceMonths ?? 6);
+
+// Bu müşteri için içe aktarma sonrası bakım hatırlatmasının ne olacağı (null: değişiklik yok).
+// lastService: son yapılan montaj/bakım; pending: ondan sonra iptal edilmiş bakım tarihi.
+function planReminder(existing, lastService, pending, months) {
+  if (!months || (!lastService && !pending)) return null;
+  const target = mainReminder(existing);
+  const m = target?.months || months;
+  let next = lastService ? addMonths(lastService, m) : pending;
+  if (pending && pending < next) next = pending;
+  if (target) {
+    const start = target.lastDone || addMonths(target.nextDate, -target.months);
+    if (lastService && lastService > start) return { target, months: m, lastDone: lastService, nextDate: next };
+    if (pending && pending > start && pending < target.nextDate) return { target, months: m, lastDone: target.lastDone || null, nextDate: pending };
+    return null;
+  }
+  return { target: null, months: m, lastDone: lastService, nextDate: next };
+}
+
+function buildImportPlan(records, months, prev = []) {
+  const wasOff = new Set(prev.filter((p) => !p.on).map((p) => p.key));
   const groups = new Map();
   for (const r of records) {
     const k = importKey(r);
@@ -1048,46 +1103,65 @@ function buildImportPlan(records) {
   for (const [key, recs] of groups) {
     recs.sort((a, b) => a.date.localeCompare(b.date));
     const existing = S.customers.find((c) => importKey(c) === key);
-    const seen = new Set((existing?.history || []).map((h) => `${h.date}|${h.text}`));
-    const entries = recs.map(recordToEntry).filter((e) => !seen.has(`${e.date}|${e.text}`));
-    const state = !existing ? 'new' : entries.length ? 'update' : 'skip';
-    plan.push({ key, recs, last: recs[recs.length - 1], existing, entries, state, on: state !== 'skip' });
+    const old = existing?.history || [];
+    // Aynı gün, aynı türde kayıt zaten varsa (önceki içe aktarmadan) tekrar eklenmez.
+    const entries = recs.map(recordToEntry).filter((e) => !old.some((h) => h.date === e.date && flatTr(h.text).startsWith(flatTr(e.label))));
+    const lastService = [...recs].reverse().find(resetsService)?.date || null;
+    const pending = recs.find((r) => pendingService(r) && (!lastService || r.date > lastService))?.date || null;
+    const rem = planReminder(existing, lastService, pending, months);
+    const state = !existing ? 'new' : entries.length || rem ? 'update' : 'skip';
+    plan.push({ key, recs, last: recs[recs.length - 1], existing, entries, rem, state, on: state !== 'skip' && !wasOff.has(key) });
   }
   const order = { new: 0, update: 1, skip: 2 };
   return plan.sort((a, b) => order[a.state] - order[b.state] || a.last.name.localeCompare(b.last.name, 'tr'));
 }
 
-const IMP_STATE = { new: ['Yeni müşteri', 's-ok'], update: ['Kayıt eklenecek', 's-soon'], skip: ['Zaten var', ''] };
+const IMP_STATE = { new: ['Yeni müşteri', 's-ok'], update: ['Güncellenecek', 's-soon'], skip: ['Zaten var', ''] };
 
 function renderImportSheet(wrap) {
-  const { plan, remind } = wrap._imp;
+  const { plan, months } = wrap._imp;
   const count = (s) => plan.filter((p) => p.state === s).length;
   const picked = plan.filter((p) => p.on);
   const newPicked = picked.filter((p) => p.state === 'new').length;
   const entryCount = picked.reduce((n, p) => n + p.entries.length, 0);
+  const late = picked.filter((p) => p.rem && daysUntil(p.rem.nextDate) < 0).length;
+  const soon = picked.filter((p) => p.rem && daysUntil(p.rem.nextDate) >= 0 && daysUntil(p.rem.nextDate) <= 30).length;
+  const monthOpt = (m, label) => `<button type="button" class="${months === m ? 'on' : ''}" data-action="imp-months" data-value="${m}">${label}</button>`;
 
   wrap.querySelector('.sheet-body').innerHTML = `
     <div class="imp-sum">
-      <b>${wrap._imp.records.length}</b> kayıt okundu · <b>${plan.length}</b> müşteri:
-      ${count('new')} yeni, ${count('update')} mevcut müşteriye kayıt eklenecek, ${count('skip')} zaten var.
+      <b>${wrap._imp.records.length}</b> işlem okundu · <b>${plan.length}</b> müşteri:
+      ${count('new')} yeni, ${count('update')} mevcut müşteri güncellenecek${count('skip') ? `, ${count('skip')} zaten kayıtlı` : ''}.
     </div>
     <div class="set-row imp-opt">
-      <div class="l"><div><div class="set-title">6 aylık filtre hatırlatması ekle</div><div class="set-desc">Yeni müşteriler için, son montaj/bakım tarihinden itibaren hesaplanır.</div></div></div>
-      <button type="button" class="switch ${remind ? 'on' : ''}" data-action="imp-remind" aria-label="Hatırlatma ekle"></button>
+      <div class="l"><div>
+        <div class="set-title">Bakım hatırlatması</div>
+        <div class="set-desc">Her müşterinin son montaj / bakım tarihine eklenir. Tarihi geçenler “gecikti” olarak görünür.</div>
+      </div></div>
+      <div class="seg">${monthOpt(0, 'Ekleme')}${monthOpt(3, '3 ay')}${monthOpt(6, '6 ay')}${monthOpt(12, '1 yıl')}</div>
     </div>
+    ${months && (late || soon) ? `<div class="imp-note">${icon('bell', 14)}<span>${late ? `<b>${late}</b> müşterinin bakım zamanı geçmiş` : ''}${late && soon ? ', ' : ''}${soon ? `<b>${soon}</b> müşterinin bakımı 30 gün içinde` : ''}. İçe aktarınca Hatırlatmalar ekranında görünecekler.</span></div>` : ''}
     <div class="imp-list">
       ${plan.map((p, i) => {
         const [label, cls] = IMP_STATE[p.state];
+        const d = p.rem ? daysUntil(p.rem.nextDate) : null;
+        const remLine = p.rem
+          ? `<span class="imp-rem ${statusOf(d)}">${icon('bell', 12, 2)}${esc(p.rem.target?.title || 'Filtre değişimi')}: ${fmtDate(p.rem.nextDate, 'short')} · ${relLabel(d)}</span>`
+          : '';
         return `<button type="button" class="imp-row ${p.on ? 'on' : ''}" data-action="imp-toggle" data-i="${i}">
           <span class="imp-check">${p.on ? icon('check', 12, 3) : ''}</span>
-          <span class="imp-main"><span class="imp-name">${esc(p.last.name)}</span><span class="imp-sub">${esc([fmtPhone(p.last.phone), p.last.district, `${p.recs.length} kayıt`].filter(Boolean).join(' · '))}</span></span>
+          <span class="imp-main">
+            <span class="imp-name">${esc(p.last.name)}</span>
+            <span class="imp-sub">${esc([fmtPhone(p.last.phone), p.last.district, `${p.entries.length ? `${p.entries.length} yeni kayıt` : 'yeni kayıt yok'}`].filter(Boolean).join(' · '))}</span>
+            ${remLine}
+          </span>
           <span class="imp-state ${cls}">${label}</span>
         </button>`;
       }).join('')}
     </div>`;
   const btn = wrap.querySelector('[data-action=confirm-import-pdf]');
   btn.disabled = !picked.length;
-  btn.textContent = picked.length ? `${newPicked} müşteri, ${entryCount} kayıt ekle` : 'Seçili kayıt yok';
+  btn.textContent = picked.length ? `${newPicked} yeni müşteri, ${entryCount} kayıt ekle` : 'Seçili kayıt yok';
 }
 
 async function startPdfImport() {
@@ -1103,51 +1177,64 @@ async function startPdfImport() {
     title: `İçe aktar · ${res.file}`,
     size: 'wide',
     body: '',
-    foot: `<span class="hint" style="margin:0">Mevcut müşteriler değiştirilmez, yalnızca geçmişlerine kayıt eklenir.</span><span class="spacer"></span>
+    foot: `<span class="hint" style="margin:0">Mevcut müşteriler silinmez; yeni işlemler geçmişlerine eklenir.</span><span class="spacer"></span>
            <button class="btn btn-secondary" data-action="close-sheet">Vazgeç</button>
            <button class="btn btn-primary" data-action="confirm-import-pdf">Ekle</button>`,
   });
-  wrap._imp = { records: res.records, plan: buildImportPlan(res.records), remind: true };
+  const months = serviceMonths();
+  wrap._imp = { records: res.records, months, plan: buildImportPlan(res.records, months) };
   renderImportSheet(wrap);
 }
 
+function applyReminderPlan(c, rem) {
+  if (!rem) return;
+  const t = rem.target && c.reminders.find((r) => r.id === rem.target.id);
+  if (t) {
+    Object.assign(t, { lastDone: rem.lastDone, nextDate: rem.nextDate });
+    delete t.doneUndo;
+  } else {
+    c.reminders.push({ id: uid(), preset: 'filtre', title: 'Filtre değişimi', months: rem.months, nextDate: rem.nextDate, lastDone: rem.lastDone });
+  }
+}
+
 function applyPdfImport(wrap) {
-  const { plan, remind } = wrap._imp;
+  const { plan } = wrap._imp;
   let added = 0;
   let updated = 0;
   let entries = 0;
   for (const p of plan) {
     if (!p.on) continue;
-    const history = p.entries.map((e) => ({ id: uid(), ...e }));
+    const history = p.entries.map(({ label, ...e }) => ({ id: uid(), ...e }));
     entries += history.length;
-    if (p.existing) {
-      p.existing.history = [...(p.existing.history || []), ...history];
-      p.existing.updatedAt = new Date().toISOString();
-      updated += 1;
-      continue;
-    }
     const last = p.last;
-    const install = p.recs.find((r) => isInstallKind(r.kind));
-    const c = {
-      id: uid(), createdAt: new Date().toISOString(),
-      name: last.name, phone: fmtPhone(last.phone), email: '',
-      city: last.city, district: last.district, address: last.address,
-      product: install?.product || '', serial: '', installDate: install?.date || '',
-      warrantyYears: install ? 2 : 0, price: '', payment: 'paid', notes: '',
-      reminders: [], history,
-    };
-    const base = [...p.recs].reverse().find(wantsReminder)?.date;
-    if (remind && base) {
-      const done = p.recs.some((r) => r.kind.endsWith('BAKIM') && r.date === base);
-      c.reminders.push({ id: uid(), preset: 'filtre', title: 'Filtre değişimi', months: 6, nextDate: nextCycle(base, 6), lastDone: done ? base : null });
+    const install = [...p.recs].reverse().find((r) => isInstallKind(r.kind) && !isCancelled(r));
+    let c = p.existing;
+    if (c) {
+      c.history = [...(c.history || []), ...history];
+      c.reminders = c.reminders || [];
+      // Boş kalan bilgileri listedeki en güncel değerle tamamla; dolu alanlara dokunma.
+      const fill = { phone: last.phone && fmtPhone(last.phone), city: last.city, district: last.district, address: last.address, product: install && cleanProduct(install.product), installDate: install?.date };
+      for (const [k, v] of Object.entries(fill)) if (v && !c[k]) c[k] = v;
+      c.updatedAt = new Date().toISOString();
+      updated += 1;
+    } else {
+      c = {
+        id: uid(), createdAt: new Date().toISOString(), imported: true,
+        name: last.name, phone: fmtPhone(last.phone), email: '',
+        city: last.city, district: last.district, address: last.address,
+        product: install ? cleanProduct(install.product) : '', serial: '', installDate: install?.date || '',
+        warrantyYears: install ? 2 : 0, price: '', payment: 'paid', notes: '',
+        reminders: [], history,
+      };
+      S.customers.push(c);
+      added += 1;
     }
-    S.customers.push(c);
-    added += 1;
+    applyReminderPlan(c, p.rem);
   }
   closeSheet(wrap);
   persist();
   render();
-  toast(`${added} yeni müşteri eklendi${updated ? `, ${updated} müşteriye kayıt işlendi` : ''} (${entries} kayıt)`);
+  toast(`${added} yeni müşteri eklendi${updated ? `, ${updated} müşteri güncellendi` : ''} (${entries} kayıt)`);
 }
 
 // ---------- Tek hatırlatma ve servis kaydı ----------
@@ -1197,57 +1284,260 @@ function openReminderSheet(cid, rid) {
   setTimeout(() => q('title').focus(), 80);
 }
 
-function openLogSheet(cid) {
-  const c = findC(cid);
-  if (!c) return;
-  const recurring = (c.reminders || []).filter((r) => r.months > 0 && r.nextDate);
+// ---------- Servis kaydı ----------
+// Hazır işlem türlerinden biri seçilir ya da "Başka bir şey" ile serbestçe yazılır.
+const SERVICE_TYPES = [
+  { key: 'bakim', label: 'Bakım', icon: 'wrench', remind: true },
+  { key: 'filtre', label: 'Filtre değişimi', icon: 'drop', remind: true },
+  { key: 'montaj', label: 'Montaj', icon: 'box', remind: true },
+  { key: 'ariza', label: 'Arıza / tamir', icon: 'alert' },
+  { key: 'membran', label: 'Membran değişimi', icon: 'refresh' },
+  { key: 'kesif', label: 'Keşif', icon: 'pin' },
+  { key: 'odeme', label: 'Ödeme alındı', icon: 'trend' },
+  { key: 'gorusme', label: 'Görüşme', icon: 'phone' },
+  { key: 'diger', label: 'Başka bir şey…', icon: 'edit', other: true },
+];
+const REMIND_OPTS = [['0', 'Yok'], ['3', '3 ay'], ['6', '6 ay'], ['12', '1 yıl'], ['24', '2 yıl'], ['date', 'Tarih seç']];
+
+function openServiceSheet(cid = null) {
+  const st = { cid: findC(cid) ? cid : null, isNew: false, type: null, remind: '0', remindTouched: false, titleTouched: false };
   const wrap = openSheet({
-    title: `${c.name} · Servis kaydı`,
+    title: 'Servis kaydı',
     body: `
-      <div class="chips" style="margin-bottom:16px">${LOG_PRESETS.map((t) => `<button type="button" class="chip plain" data-role="preset">${t}</button>`).join('')}</div>
-      <div class="fields">
-        <div class="field span-2"><label>Ne yapıldı?</label><textarea class="input" name="text" rows="3" placeholder="Örn. 3 filtre değişti, su basıncı kontrol edildi."></textarea></div>
-        ${field('Tarih', 'date', todayISO(), { type: 'date' })}
-      </div>
-      ${recurring.length ? `
-      <div style="margin-top:16px">
-        <label style="display:block;font-size:12.5px;font-weight:600;margin-bottom:6px">Bu işlem hangi hatırlatmayı karşılıyor?</label>
-        ${recurring.map((r) => `
-          <label style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px;cursor:pointer">
-            <input type="checkbox" data-role="rem" data-rid="${r.id}" data-preset="${esc(r.preset || '')}">
-            <span>${esc(r.title)} · ${r.months} ayda bir <span style="color:var(--text-3)">(şu an ${fmtDate(r.nextDate, 'short')})</span></span>
-          </label>`).join('')}
-        <div style="font-size:12px;color:var(--text-3);margin-top:4px">İşaretlenirse sonraki tarih, yukarıdaki tarihten itibaren yeniden hesaplanır; eski tarih iptal olur.</div>
-      </div>` : ''}`,
-    foot: `<button class="btn btn-secondary" data-action="close-sheet">Vazgeç</button><button class="btn btn-primary" data-role="save">Kaydet</button>`,
+      <div class="svc">
+        <div class="svc-sec">
+          <div class="svc-h">Müşteri</div>
+          <div data-role="cust"></div>
+        </div>
+        <div class="svc-sec">
+          <div class="svc-h">Ne yapıldı?</div>
+          <div class="svc-types" data-field="type">${SERVICE_TYPES.map((t) => `
+            <button type="button" class="svc-type ${t.other ? 'other' : ''}" data-role="type" data-key="${t.key}">${icon(t.icon, 16, 2)}<span>${t.label}</span></button>`).join('')}
+          </div>
+          <div class="field svc-other" data-field="other" hidden><input class="input" name="other" maxlength="80" placeholder="Ne yapıldı? Örn. Musluk değişti, su kaçağı giderildi"></div>
+          <div class="field" style="margin-top:10px"><textarea class="input" name="text" rows="2" placeholder="Açıklama, değişen parçalar, ölçümler… (isteğe bağlı)"></textarea></div>
+        </div>
+        <div class="fields svc-sec">
+          ${field('Tarih', 'date', todayISO(), { type: 'date' })}
+          <div class="field"><label>Alınan ücret</label><div class="input-prefix"><span>₺</span><input class="input" name="amount" inputmode="decimal" placeholder="İsteğe bağlı"></div></div>
+        </div>
+        <div class="svc-sec" style="margin-bottom:0">
+          <div class="svc-h">Sonraki hatırlatma</div>
+          <div class="seg">${REMIND_OPTS.map(([v, l]) => `<button type="button" data-role="remind" data-value="${v}">${l}</button>`).join('')}</div>
+          <div class="svc-rem-row" hidden>
+            <input class="input" name="remTitle" maxlength="60" placeholder="Ne hatırlatılsın?">
+            <input class="input" type="date" name="remDate" hidden>
+          </div>
+          <div class="hint" data-role="rem-hint"></div>
+        </div>
+      </div>`,
+    foot: `<span class="hint" style="margin:0">Ctrl + Enter ile kaydet</span><span class="spacer"></span>
+           <button class="btn btn-secondary" data-action="close-sheet">Vazgeç</button>
+           <button class="btn btn-primary" data-role="save">Kaydet</button>`,
   });
-  const text = wrap.querySelector('[name=text]');
-  const presetMap = { 'Filtre değiştirildi': 'filtre', 'Bakım yapıldı': 'bakim' };
-  wrap.querySelectorAll('[data-role=preset]').forEach((b) => b.addEventListener('click', () => {
-    text.value = b.textContent;
-    text.focus();
-    const key = presetMap[b.textContent];
-    if (key) wrap.querySelectorAll('[data-role=rem]').forEach((cb) => { cb.checked = cb.dataset.preset === key; });
-  }));
-  wrap.querySelector('[data-role=save]').addEventListener('click', () => {
-    if (!text.value.trim()) { text.closest('.field').classList.add('error'); text.focus(); return; }
-    const date = wrap.querySelector('[name=date]').value || todayISO();
-    (c.history = c.history || []).push({ id: uid(), date, text: text.value.trim(), kind: 'service' });
-    let moved = null;
-    wrap.querySelectorAll('[data-role=rem]:checked').forEach((cb) => {
-      const r = c.reminders.find((x) => x.id === cb.dataset.rid);
-      if (!r) return;
-      r.lastDone = date;
-      r.nextDate = addMonths(date, r.months);
-      delete r.doneUndo;
-      moved = r;
+  const q = (sel) => wrap.querySelector(sel);
+  const cust = () => (st.cid ? findC(st.cid) : null);
+  const typeOf = () => SERVICE_TYPES.find((t) => t.key === st.type);
+
+  // --- Müşteri seçimi ---
+  const results = (text) => {
+    const t = trLower(text.trim());
+    const td = digits(t);
+    let list = S.customers;
+    if (t) {
+      list = list.filter((c) => trLower([c.name, c.district, c.city, c.address].join(' ')).includes(t) || (td.length >= 3 && digits(c.phone).includes(td)));
+    } else {
+      list = [...list].sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''));
+    }
+    return list.slice(0, 6);
+  };
+  const renderResults = () => {
+    const input = q('[data-role=cust-q]');
+    const list = results(input.value);
+    q('[data-role=cust-results]').innerHTML = list.map((c, i) => `
+      <button type="button" class="svc-res ${i === 0 && input.value.trim() ? 'active' : ''}" data-role="cust-pick" data-id="${c.id}">
+        ${avatar(c, 'xs')}
+        <span class="grow"><span class="t">${esc(c.name)}</span><span class="s">${esc([fmtPhone(c.phone), c.district || c.city].filter(Boolean).join(' · ') || '—')}</span></span>
+      </button>`).join('') + `
+      <button type="button" class="svc-res add" data-role="cust-new">${icon('plus', 15, 2.2)}${input.value.trim() && !digits(input.value) ? `“${esc(input.value.trim())}” adıyla yeni müşteri ekle` : 'Yeni müşteri ekle'}</button>`;
+  };
+  const renderCust = (focus = false) => {
+    const box = q('[data-role=cust]');
+    const c = cust();
+    if (c) {
+      const n = nextReminder(c);
+      box.innerHTML = `
+        <div class="svc-cust">
+          ${avatar(c)}
+          <div class="grow"><div class="t">${esc(c.name)}</div><div class="s">${esc([fmtPhone(c.phone), c.district || c.city, c.product].filter(Boolean).join(' · ') || 'Detay yok')}</div></div>
+          ${n ? `<span class="pill ${statusOf(n.d)}" title="${esc(n.r.title)}">${relLabel(n.d)}</span>` : ''}
+          <button type="button" class="btn btn-ghost btn-sm" data-role="cust-change">Değiştir</button>
+        </div>`;
+    } else if (st.isNew) {
+      box.innerHTML = `
+        <div class="fields svc-newcust">
+          ${field('Ad Soyad', 'custName', st.newName || '', { required: true, placeholder: 'Örn. Ayşe Yılmaz' })}
+          ${field('Telefon', 'custPhone', st.newPhone || '', { type: 'tel', placeholder: '0532 123 45 67' })}
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm svc-back" data-role="cust-list">${icon('users', 14)}Kayıtlı müşterilerden seç</button>`;
+      if (focus) setTimeout(() => q('[name=custName]')?.focus(), 30);
+    } else {
+      box.innerHTML = `
+        <div class="field" data-field="cust"><input class="input" data-role="cust-q" placeholder="Ad, telefon ya da semt yazarak ara…" autocomplete="off" spellcheck="false"></div>
+        <div class="svc-results" data-role="cust-results"></div>`;
+      renderResults();
+      if (focus) setTimeout(() => q('[data-role=cust-q]')?.focus(), 30);
+    }
+    syncRemind();
+  };
+
+  // --- Hatırlatma ---
+  const remTarget = (months) => {
+    const c = cust();
+    if (!c) return null;
+    const title = flatTr(q('[name=remTitle]').value);
+    const byTitle = title && (c.reminders || []).find((r) => flatTr(r.title) === title && (months === 'date' ? true : r.months > 0));
+    if (byTitle) return byTitle;
+    return months !== 'date' && typeOf()?.remind ? mainReminder(c) : null;
+  };
+  const syncRemind = () => {
+    const c = cust();
+    const type = typeOf();
+    if (!st.remindTouched) {
+      st.remind = type?.remind ? String(mainReminder(c)?.months || serviceMonths()) : '0';
+    }
+    if (!st.titleTouched) {
+      q('[name=remTitle]').value = st.remind === 'date'
+        ? (type && !type.remind && !type.other ? `${type.label} kontrolü` : 'Tekrar uğra')
+        : (type?.remind && mainReminder(c)?.title) || 'Filtre değişimi';
+    }
+    wrap.querySelectorAll('[data-role=remind]').forEach((b) => b.classList.toggle('on', b.dataset.value === st.remind));
+    q('.svc-rem-row').hidden = st.remind === '0';
+    q('[name=remDate]').hidden = st.remind !== 'date';
+    q('.svc-rem-row').classList.toggle('with-date', st.remind === 'date');
+    if (st.remind === 'date' && !q('[name=remDate]').value) q('[name=remDate]').value = addMonths(q('[name=date]').value || todayISO(), 1);
+
+    const hint = q('[data-role=rem-hint]');
+    if (st.remind === '0') { hint.textContent = 'Bu işlem için hatırlatma kurulmayacak.'; return; }
+    const date = q('[name=date]').value || todayISO();
+    const next = st.remind === 'date' ? q('[name=remDate]').value : addMonths(date, Number(st.remind));
+    const target = remTarget(st.remind);
+    hint.innerHTML = next
+      ? `${icon('bell', 12, 2)} <b>${fmtDate(next)}</b> tarihinde hatırlatılacak${st.remind !== 'date' ? `, sonra ${intervalLabel(Number(st.remind)).toLocaleLowerCase('tr-TR')} tekrar eder` : ''}.${target ? ` Mevcut “${esc(target.title)}” hatırlatması (${fmtDate(target.nextDate, 'short')}) bununla güncellenir.` : ''}`
+      : '';
+  };
+
+  // --- Olaylar ---
+  wrap.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-role]');
+    if (!el) return;
+    const role = el.dataset.role;
+    if (role === 'cust-pick') { st.cid = el.dataset.id; renderCust(); }
+    else if (role === 'cust-change') { st.cid = null; renderCust(true); }
+    else if (role === 'cust-new') {
+      const typed = q('[data-role=cust-q]')?.value.trim() || '';
+      st.isNew = true;
+      st.newName = digits(typed).length >= 3 ? '' : typed;
+      st.newPhone = digits(typed).length >= 3 ? typed : '';
+      renderCust(true);
+    } else if (role === 'cust-list') { st.isNew = false; renderCust(true); }
+    else if (role === 'type') {
+      st.type = st.type === el.dataset.key ? null : el.dataset.key;
+      wrap.querySelectorAll('[data-role=type]').forEach((b) => b.classList.toggle('on', b.dataset.key === st.type));
+      q('[data-field=type]').classList.remove('error');
+      const other = q('.svc-other');
+      other.hidden = !typeOf()?.other;
+      if (!other.hidden) setTimeout(() => q('[name=other]')?.focus(), 30);
+      syncRemind();
+    } else if (role === 'remind') {
+      st.remind = el.dataset.value;
+      st.remindTouched = true;
+      syncRemind();
+      if (st.remind === 'date') q('[name=remDate]')?.focus();
+    } else if (role === 'save') save();
+  });
+  wrap.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.dataset.role === 'cust-q') renderResults();
+    if (t.name === 'custName') st.newName = t.value;
+    if (t.name === 'custPhone') st.newPhone = t.value;
+    if (t.name === 'remTitle') st.titleTouched = true;
+    if (['date', 'remDate', 'remTitle'].includes(t.name)) syncRemind();
+  });
+  wrap.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.dataset.role === 'cust-q') {
+      e.preventDefault();
+      wrap.querySelector('[data-role=cust-results] .svc-res')?.click();
+    }
+    if (e.ctrlKey && (e.key === 'Enter' || e.key.toLowerCase() === 's')) { e.preventDefault(); e.stopPropagation(); save(); }
+  });
+
+  const shake = (sel, focusSel) => {
+    const el = q(sel);
+    el.classList.remove('error');
+    void el.offsetWidth;
+    el.classList.add('error');
+    if (focusSel) q(focusSel)?.focus();
+  };
+
+  function save() {
+    let c = cust();
+    if (!c && !st.isNew) { shake('[data-field=cust]', '[data-role=cust-q]'); return; }
+    if (!c && !(st.newName || '').trim()) { shake('[data-field=custName]', '[name=custName]'); return; }
+    const type = typeOf();
+    const other = q('[name=other]').value.trim();
+    const desc = q('[name=text]').value.trim();
+    if (type?.other && !other) { shake('[data-field=other]', '[name=other]'); return; }
+    if (!type && !desc) { shake('[data-field=type]'); return; }
+    if (st.remind === 'date' && !q('[name=remDate]').value) { q('[name=remDate]')?.focus(); return; }
+
+    const date = q('[name=date]').value || todayISO();
+    const label = type ? (type.other ? other : type.label) : '';
+    const amount = parsePrice(q('[name=amount]').value);
+    const target = st.remind !== '0' ? remTarget(st.remind) : null;
+    const remTitle = q('[name=remTitle]').value.trim() || 'Hatırlatma';
+
+    if (!c) {
+      c = {
+        id: uid(), createdAt: new Date().toISOString(),
+        name: st.newName.trim().replace(/\s+/g, ' '), phone: (st.newPhone || '').trim(), email: '',
+        city: '', district: '', address: '', product: '', serial: '', installDate: '',
+        warrantyYears: 0, price: '', payment: 'paid', notes: '', reminders: [], history: [],
+      };
+      S.customers.push(c);
+    }
+    c.history = c.history || [];
+    c.reminders = c.reminders || [];
+    c.history.push({
+      id: uid(), date,
+      text: [label, desc].filter(Boolean).join(' — '),
+      kind: type?.key === 'montaj' ? 'install' : ['odeme', 'gorusme'].includes(type?.key) ? 'info' : 'service',
+      ...(amount ? { amount } : {}),
     });
+    if (type?.key === 'montaj' && !c.installDate) c.installDate = date;
+
+    let rem = null;
+    if (st.remind !== '0') {
+      const months = st.remind === 'date' ? 0 : Number(st.remind);
+      const data = { title: remTitle, months, nextDate: months ? addMonths(date, months) : q('[name=remDate]').value, lastDone: months ? date : (target?.lastDone || null) };
+      rem = target && c.reminders.find((r) => r.id === target.id);
+      if (rem) { Object.assign(rem, data); delete rem.doneUndo; }
+      else c.reminders.push(rem = { id: uid(), preset: months ? (type?.key === 'bakim' ? 'bakim' : 'filtre') : null, ...data });
+    }
+    c.updatedAt = new Date().toISOString();
+
     closeSheet(wrap);
     persist();
     render();
-    toast(moved ? `Kaydedildi · ${moved.title} sonraki: ${fmtDate(moved.nextDate, 'short')}` : 'Servis kaydı eklendi');
-  });
-  setTimeout(() => text.focus(), 80);
+    const id = c.id;
+    toast(`${c.name} · kaydedildi${rem ? ` · ${rem.title}: ${fmtDate(rem.nextDate, 'short')}` : ''}`, {
+      label: 'Göster',
+      run: () => { S.selectedId = id; S.filter = 'all'; S.search = ''; $('#search').value = ''; go('customers'); },
+    });
+  }
+
+  renderCust(!st.cid);
+  if (st.cid) setTimeout(() => q('[data-role=type]')?.focus(), 80);
 }
 
 // ---------- Hatırlatma işlemleri ----------
@@ -1437,7 +1727,8 @@ const actions = {
   'snooze-reminder': (el) => snoozeReminder(el.dataset.cid, el.dataset.rid),
   'add-reminder': (el) => openReminderSheet(el.dataset.cid),
   'edit-reminder': (el) => openReminderSheet(el.dataset.cid, el.dataset.rid),
-  'add-log': (el) => openLogSheet(el.dataset.id),
+  'add-log': (el) => openServiceSheet(el.dataset.id),
+  'new-service': () => openServiceSheet(),
   'delete-log': (el) => {
     const c = findC(el.dataset.cid);
     if (!c) return;
@@ -1497,10 +1788,14 @@ const actions = {
     renderImportSheet(wrap);
     wrap.querySelector('.imp-list').scrollTop = top;
   },
-  'imp-remind': (el) => {
+  'imp-months': (el) => {
     const wrap = el.closest('.sheet-backdrop');
-    wrap._imp.remind = !wrap._imp.remind;
-    el.classList.toggle('on', wrap._imp.remind);
+    const imp = wrap._imp;
+    imp.months = Number(el.dataset.value);
+    imp.plan = buildImportPlan(imp.records, imp.months, imp.plan);
+    const top = wrap.querySelector('.imp-list').scrollTop;
+    renderImportSheet(wrap);
+    wrap.querySelector('.imp-list').scrollTop = top;
   },
   'confirm-import-pdf': (el) => applyPdfImport(el.closest('.sheet-backdrop')),
   'open-folder': () => api.openDataFolder(),
@@ -1601,6 +1896,7 @@ document.addEventListener('keydown', (e) => {
   if (!e.ctrlKey) return;
   const k = e.key.toLowerCase();
   if (k === 'n' && !sheetOpen) { e.preventDefault(); openCustomerForm(); }
+  if (k === 'k' && !sheetOpen) { e.preventDefault(); openServiceSheet(S.view === 'customers' ? S.selectedId : null); }
   if (k === 'f' && !sheetOpen) { e.preventDefault(); $('#search').focus(); $('#search').select(); }
   if (k === 's' && S.form) { e.preventDefault(); saveCustomer(); }
 });

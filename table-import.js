@@ -3,20 +3,24 @@
 // Excel (.xlsx) ve CSV dosyalarını, PDF içe aktarmadakiyle aynı kayıt biçimine çevirir.
 // İlk satırlar sütun başlıklarıdır; başlıklar Türkçe karakter ve büyük/küçük harfe bakmadan eşlenir.
 
-const { normDistrict, ANTALYA, trUpper } = require('./pdf-import');
+const { normDistrict, ANTALYA, trUpper, titleTr } = require('./pdf-import');
 
+// Her alanın olası başlıkları; önce tam eşleşme, sonra (4+ harfli olanlar için) içerme aranır.
+// Sıra önemli: "Servis Tip" işlem türüdür, "İşlem Durum" sonuçtur; "Randevu Tarih" esas tarihtir.
 const FIELDS = {
-  name: ['adsoyad', 'musteriadi', 'musteri', 'isim', 'unvan', 'adi', 'ad'],
-  phone: ['telefon', 'tel', 'gsm', 'cep'],
-  date: ['tarih', 'islemtarihi', 'servistarihi'],
-  kind: ['islemturu', 'islem', 'tur', 'tip', 'hizmet', 'konu'],
-  product: ['urunmodel', 'urun', 'model', 'cihaz'],
-  result: ['sonuc', 'servisnotu', 'aciklama', 'notlar', 'not'],
-  status: ['durum'],
+  name: ['adsoyad', 'cariunvan', 'musteriadi', 'musteri', 'isim', 'unvan', 'adi', 'ad'],
+  phone: ['telefon', 'gsm1', 'gsm', 'tel', 'cep', 'ceptelefonu', 'telefon1'],
+  phone2: ['gsm2', 'telefon2', 'tel2'],
+  date: ['tarih', 'randevutarih', 'randevutarihi', 'islemtarihi', 'servistarihi'],
+  kind: ['servistip', 'servistipi', 'servisturu', 'islemturu', 'islemtipi', 'tur', 'tip', 'hizmet', 'konu'],
+  status: ['islemdurum', 'islemdurumu', 'durum'],
+  product: ['urunmodel', 'kayitaciklamasi', 'urun', 'model', 'cihaz'],
+  result: ['sonuc', 'onayaciklamasi', 'servisnotu', 'aciklama', 'notlar', 'not'],
   person: ['personel', 'teknisyen'],
   district: ['ilce', 'semt'],
   city: ['sehir', 'il'],
   address: ['acikadres', 'adres'],
+  amount: ['tutar', 'ucret', 'fiyat', 'odeme'],
 };
 
 const flat = (s) => String(s ?? '')
@@ -64,6 +68,9 @@ function parsePhone(v) {
   return d;
 }
 
+// Tamamı büyük harfle yazılmış adları/adresleri "Ayşe Yılmaz" biçimine çevirir; karışık yazılmışa dokunmaz.
+const niceCase = (s) => (s && s === trUpper(s) && /\p{L}{2}/u.test(s) ? titleTr(s) : s);
+
 const text = (v) => (v instanceof Date ? '' : String(v ?? '')).replace(/\s+/g, ' ').trim();
 
 function tableToRecords(rows) {
@@ -81,22 +88,24 @@ function tableToRecords(rows) {
 
   const records = [];
   for (const row of rows.slice(headerAt + 1)) {
-    const name = text(get(row, 'name'));
+    const name = niceCase(text(get(row, 'name')));
     if (!name) continue;
     const district = text(get(row, 'district')) ? normDistrict(text(get(row, 'district'))) : '';
+    const amount = Number(String(get(row, 'amount') ?? '').replace(/[^\d,]/g, '').replace(',', '.')) || 0;
     records.push({
       date: parseDate(get(row, 'date')) || todayISO,
       time: '',
       name,
       kind: trUpper(text(get(row, 'kind'))).replace(/ANLAŞMALI/g, 'ANLASMALI'),
       product: text(get(row, 'product')),
-      person: text(get(row, 'person')),
+      person: niceCase(text(get(row, 'person'))),
       status: text(get(row, 'status')),
       result: text(get(row, 'result')),
       district,
       city: text(get(row, 'city')) || (ANTALYA.has(district) ? 'Antalya' : ''),
-      phone: parsePhone(get(row, 'phone')),
-      address: text(get(row, 'address')),
+      phone: parsePhone(get(row, 'phone')) || parsePhone(get(row, 'phone2')),
+      address: niceCase(text(get(row, 'address'))),
+      amount,
     });
   }
   return records;
