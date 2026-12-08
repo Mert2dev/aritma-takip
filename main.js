@@ -45,7 +45,7 @@ const daysUntil = (iso) => Math.round((parseISO(iso) - parseISO(todayISO())) / 8
 const fmtDate = (iso) => parseISO(iso).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
 
 // ---------- Profiller ----------
-// Her profilin verisi ayrıdır. Profillerden önceki veri yerinden taşınmaz:
+// Her profilin verisi ayrıdır. Profillerden önceki veriyi devralan profil onu yerinden taşımaz:
 // "legacy" profili doğrudan eski veriler.json ve yedekler klasörünü kullanır.
 const profileDir = (p) => (p.legacy ? DATA_DIR : path.join(DATA_DIR, 'profiller', p.id));
 const activeProfile = () => profiles.list.find((p) => p.id === profiles.activeId) || null;
@@ -57,27 +57,12 @@ function writeJSON(file, value) {
   fs.renameSync(tmp, file);
 }
 
-// Daha önce gerçekten kullanılmış mı? Boş dosya sayılmaz; okunamayan dosya korunmak için sayılır.
-function hasOldData() {
-  const file = path.join(DATA_DIR, 'veriler.json');
-  if (!fs.existsSync(file)) return false;
-  try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return !!(raw.customers?.length || raw.notes?.length);
-  } catch {
-    return true;
-  }
-}
-
 function loadProfiles() {
   try {
     const raw = JSON.parse(fs.readFileSync(PROFILES_FILE, 'utf8'));
     if (Array.isArray(raw.list)) return raw;
-  } catch { /* ilk açılış */ }
-  const list = hasOldData() ? [{ id: 'antalya-aritma', name: 'Antalya Arıtma', legacy: true }] : [];
-  const fresh = { list, activeId: list[0]?.id || null, chosen: false };
-  if (list.length) writeJSON(PROFILES_FILE, fresh);
-  return fresh;
+  } catch { /* henüz profil yok */ }
+  return { list: [], activeId: null, chosen: false };
 }
 
 // Aktif profilin verisini belleğe alır.
