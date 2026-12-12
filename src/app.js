@@ -6,6 +6,8 @@ const DEFAULT_SETTINGS = { theme: 'light', notifyDaysBefore: 7, serviceMonths: 6
 
 const S = {
   customers: [],
+  offers: [],
+  offerFilter: 'all',
   settings: { ...DEFAULT_SETTINGS },
   user: '',
   version: '',
@@ -204,6 +206,8 @@ const ICONS = {
   power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
   tray: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  invoice: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h3M8 17h3M14.5 12.5v5M16.5 13.5h-2.5a1 1 0 0 0 0 2h1a1 1 0 0 1 0 2H13"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
 };
 const icon = (name, size = 18, sw = 1.8) =>
@@ -225,20 +229,20 @@ function applyTheme(animate) {
 // ---------- Kaydetme ----------
 async function persist() {
   try {
-    await api.save({ profileId: S.profileId, customers: S.customers, settings: S.settings });
+    await api.save({ profileId: S.profileId, customers: S.customers, offers: S.offers, settings: S.settings });
   } catch (e) {
     toast('Kaydedilemedi: ' + e.message);
   }
 }
 
 function withUndo(mutate, message) {
-  const snapshot = clone(S.customers);
+  const snapshot = clone({ customers: S.customers, offers: S.offers });
   mutate();
   persist();
   render();
   toast(typeof message === 'function' ? message() : message, {
     label: 'Geri al',
-    run: () => { S.customers = snapshot; persist(); render(); },
+    run: () => { S.customers = snapshot.customers; S.offers = snapshot.offers; persist(); render(); },
   });
 }
 
@@ -246,6 +250,7 @@ function withUndo(mutate, message) {
 const VIEWS = {
   dashboard: { title: 'Genel Bakış', icon: 'grid' },
   customers: { title: 'Müşteriler', icon: 'users' },
+  offers: { title: 'Teklifler', icon: 'invoice' },
   reminders: { title: 'Hatırlatmalar', icon: 'bell' },
   settings: { title: 'Ayarlar', icon: 'sliders' },
 };
@@ -257,6 +262,7 @@ function renderNav() {
       ${icon(v.icon, 17)}<span>${v.title}</span>
       ${k === 'reminders' && due ? `<span class="badge">${due}</span>` : ''}
       ${k === 'customers' && S.customers.length ? `<span class="count">${S.customers.length}</span>` : ''}
+      ${k === 'offers' && openOfferCount() ? `<span class="count">${openOfferCount()}</span>` : ''}
     </button>`).join('');
 }
 
@@ -285,10 +291,11 @@ function render(animate = false) {
   content.querySelectorAll('[data-scroll]').forEach((el) => { scrolls[el.dataset.scroll] = el.scrollTop; });
   const mainScroll = content.scrollTop;
 
-  const views = { dashboard: viewDashboard, customers: viewCustomers, reminders: viewReminders, settings: viewSettings };
+  const views = { dashboard: viewDashboard, customers: viewCustomers, offers: viewOffers, reminders: viewReminders, settings: viewSettings };
   const { html, sub = '', actions = '' } = views[S.view]();
 
   $('#title').textContent = VIEWS[S.view].title;
+  $('#search').placeholder = S.view === 'offers' ? 'Teklif ara' : 'Müşteri ara';
   $('#subtitle').textContent = sub;
   $('#toolbar-actions').innerHTML = actions;
   content.className = 'content' + (S.view === 'customers' ? ' flush' : '');
@@ -306,6 +313,8 @@ function render(animate = false) {
 
 function go(view, animate = true) {
   if (S.view === view && !animate) return;
+  // Teklif araması ile müşteri araması birbirine karışmasın
+  if ((view === 'offers') !== (S.view === 'offers') && S.search) { S.search = ''; $('#search').value = ''; }
   S.view = view;
   render(animate);
 }
@@ -632,6 +641,7 @@ function customerDetail(c) {
           <div class="d-sub">${since}</div>
         </div>
         <div class="d-head-actions">
+          <button class="btn btn-secondary" data-action="new-offer" data-cid="${c.id}" title="Bu müşteri için fiyat teklifi hazırla">${icon('invoice', 14)}Teklif ver</button>
           <button class="btn btn-secondary" data-action="edit-customer" data-id="${c.id}">${icon('edit', 14)}Düzenle</button>
           <button class="icon-btn danger" title="Müşteriyi sil" data-action="delete-customer" data-id="${c.id}">${icon('trash', 17)}</button>
         </div>
@@ -683,6 +693,8 @@ function customerDetail(c) {
         <div class="section-title"><h4>Servis geçmişi</h4><button class="btn btn-ghost btn-sm" data-action="add-log" data-id="${c.id}">${icon('plus', 14, 2.2)}Kayıt ekle</button></div>
         <div class="group">${histHtml}</div>
       </div>
+
+      ${customerOffersSection(c)}
 
       ${c.notes ? `<div class="d-section"><div class="section-title"><h4>Notlar</h4></div><div class="group"><div class="notes selectable">${esc(c.notes)}</div></div></div>` : ''}
     </div>`;
@@ -745,6 +757,16 @@ function viewSettings() {
           <div class="set-row">
             <div class="l">${ic('sun', '#ff9500')}<div><div class="set-title">Tema</div><div class="set-desc">Açık ya da koyu; seçtiğin tema Windows ayarından bağımsız kalır.</div></div></div>
             <div class="theme-pick">${themeOpt('light', 'Açık', 'light')}${themeOpt('dark', 'Koyu', 'dark')}</div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="set-label">Teklifler</div>
+        <div class="set-group">
+          <div class="set-row">
+            <div class="l">${ic('invoice', '#5856d6')}<div><div class="set-title">Teklif antedi ve varsayılan şartlar</div><div class="set-desc">Firma adın, logon, iletişim ve banka bilgilerin; teklif PDF'inin başında ve sonunda görünür.</div></div></div>
+            <button class="btn btn-secondary" data-action="company-info">Düzenle…</button>
           </div>
         </div>
       </div>
@@ -845,6 +867,8 @@ function openSheet({ title, body, foot = '', size = '' }) {
 
 function closeSheet(wrap = $('#sheet-root').lastElementChild) {
   if (!wrap || wrap.classList.contains('closing')) return;
+  // Kaydedilmemiş değişikliği olan formlar kapanmadan önce sorar (false dönerse kapanmaz).
+  if (wrap._guard && !wrap._guard()) return;
   wrap.classList.add('closing');
   wrap._resolve?.(false);
   if (S.form?.wrap === wrap) S.form = null;
@@ -1826,7 +1850,7 @@ async function resetSettings() {
     typeToConfirm: 'SIFIRLA',
   });
   if (!ok) return;
-  S.settings = { ...DEFAULT_SETTINGS };
+  S.settings = { ...DEFAULT_SETTINGS, ...(S.settings.company ? { company: S.settings.company } : {}), ...(S.settings.offer ? { offer: S.settings.offer } : {}) };
   persist();
   api.setTheme(S.settings.theme);
   applyTheme(true);
@@ -1989,6 +2013,7 @@ const actions = {
       const res = await api.importData();
       if (!res) return;
       S.customers = res.customers;
+      S.offers = res.offers || [];
       S.settings = { ...DEFAULT_SETTINGS, ...res.settings };
       applyTheme(true);
       render();
@@ -2063,7 +2088,8 @@ document.addEventListener('input', (e) => {
   const t = e.target;
   if (t.id === 'search') {
     S.search = t.value;
-    if (S.view !== 'customers') { S.filter = 'all'; go('customers', false); } else render();
+    if (S.view === 'offers') render();
+    else if (S.view !== 'customers') { S.filter = 'all'; go('customers', false); } else render();
     return;
   }
   t.closest('.field.error')?.classList.remove('error');
@@ -2116,6 +2142,7 @@ document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'n' && !sheetOpen) { e.preventDefault(); openCustomerForm(); }
   if (k === 'k' && !sheetOpen) { e.preventDefault(); openServiceSheet(S.view === 'customers' ? S.selectedId : null); }
+  if (k === 't' && !sheetOpen) { e.preventDefault(); openOfferEditor(null, S.view === 'customers' ? S.selectedId : null); }
   if (k === 'f' && !sheetOpen) { e.preventDefault(); $('#search').focus(); $('#search').select(); }
   if (k === 's' && S.form) { e.preventDefault(); saveCustomer(); }
 });
@@ -2165,6 +2192,7 @@ api.onUpdatePrompt(() => { closeSheet(); promptUpdate(); });
 async function init() {
   const res = await api.init();
   S.customers = res.data.customers || [];
+  S.offers = res.data.offers || [];
   S.settings = { ...DEFAULT_SETTINGS, ...res.data.settings };
   if (S.settings.theme !== 'light' && S.settings.theme !== 'dark') {
     S.settings.theme = 'light';
@@ -2217,4 +2245,5 @@ async function init() {
   setTimeout(() => promptUpdate(true), 3500);
 }
 
-init();
+// Diğer betikler (offers.js) yüklendikten sonra başla
+document.addEventListener('DOMContentLoaded', init);

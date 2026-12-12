@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
 const { parsePdf } = require('./pdf-import');
 const { parseTable } = require('./table-import');
@@ -104,7 +105,7 @@ function createProfile(name) {
   if (profiles.list.some((p) => key(p.name) === key(clean))) throw new Error('Bu adda bir profil zaten var.');
   const p = { id: `p-${Date.now().toString(36)}`, name: clean };
   // Tema gibi ayarlar o anki profilden devralınır
-  writeJSON(path.join(profileDir(p), 'veriler.json'), { customers: [], settings: data.settings, notified: {}, notes: [] });
+  writeJSON(path.join(profileDir(p), 'veriler.json'), { customers: [], offers: [], settings: data.settings, notified: {}, notes: [] });
   profiles.list.push(p);
   writeJSON(PROFILES_FILE, profiles);
   return p.id;
@@ -116,12 +117,13 @@ function loadData() {
     const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
     return {
       customers: Array.isArray(raw.customers) ? raw.customers : [],
+      offers: Array.isArray(raw.offers) ? raw.offers : [],
       settings: { ...DEFAULT_SETTINGS, ...(raw.settings || {}) },
       notified: raw.notified || {},
       notes: Array.isArray(raw.notes) ? raw.notes : [],
     };
   } catch {
-    return { customers: [], settings: { ...DEFAULT_SETTINGS }, notified: {}, notes: [] };
+    return { customers: [], offers: [], settings: { ...DEFAULT_SETTINGS }, notified: {}, notes: [] };
   }
 }
 
@@ -490,7 +492,7 @@ ipcMain.handle('app:init', () => {
   const skip = skipSplash;
   skipSplash = false;
   return {
-    data: { customers: data.customers, settings: data.settings },
+    data: { customers: data.customers, offers: data.offers || [], settings: data.settings },
     user: displayName(),
     version: app.getVersion(),
     profiles: profiles.list.map(({ id, name, legacy }) => ({ id, name, legacy: !!legacy })),
@@ -518,6 +520,7 @@ ipcMain.handle('data:save', (_e, payload) => {
   const prevLogin = data.settings.startAtLogin;
   const prevTheme = data.settings.theme;
   data.customers = payload.customers;
+  if (Array.isArray(payload.offers)) data.offers = payload.offers;
   data.settings = { ...DEFAULT_SETTINGS, ...(payload.settings || {}) };
   writeData();
   if (prevLogin !== data.settings.startAtLogin || prevTheme !== data.settings.theme) applySettings();
@@ -543,7 +546,7 @@ ipcMain.handle('data:export', async () => {
     filters: [{ name: 'Yedek dosyası', extensions: ['json'] }],
   });
   if (canceled || !filePath) return false;
-  fs.writeFileSync(filePath, JSON.stringify({ app: 'aritma-takip', exportedAt: new Date().toISOString(), customers: data.customers, settings: data.settings }, null, 2), 'utf8');
+  fs.writeFileSync(filePath, JSON.stringify({ app: 'aritma-takip', exportedAt: new Date().toISOString(), customers: data.customers, offers: data.offers || [], settings: data.settings }, null, 2), 'utf8');
   return true;
 });
 
@@ -562,10 +565,11 @@ ipcMain.handle('data:import', async () => {
     fs.copyFileSync(DATA_FILE, path.join(BACKUP_DIR, `geri-yukleme-oncesi-${Date.now()}.json`));
   }
   data.customers = raw.customers;
+  data.offers = Array.isArray(raw.offers) ? raw.offers : [];
   data.settings = { ...DEFAULT_SETTINGS, ...(raw.settings || {}) };
   writeData();
   applySettings();
-  return { customers: data.customers, settings: data.settings };
+  return { customers: data.customers, offers: data.offers, settings: data.settings };
 });
 
 ipcMain.handle('data:importFile', async () => {
@@ -585,6 +589,68 @@ ipcMain.handle('data:importFile', async () => {
   const records = ext === '.pdf' ? await parsePdf(buffer) : await parseTable(buffer, ext);
   if (!records.length) throw new Error('Bu dosyada tanınan müşteri ya da servis kaydı bulunamadı.');
   return { file: path.basename(filePaths[0]), records };
+});
+
+// ---------- Teklif ----------
+// Teklif sayfası (HTML) gizli bir pencerede açılıp A4 PDF'e çevrilir; betik çalıştırılmaz.
+async function offerToPdf(html) {
+  const fontDir = pathToFileURL(path.join(__dirname, 'src', 'fonts')).href;
+  const tmp = path.join(os.tmpdir(), `aritma-teklif-${process.pid}-${Date.now()}.html`);
+  fs.writeFileSync(tmp, String(html).replace(/__FONT_DIR__/g, fontDir), 'utf8');
+  const w = new BrowserWindow({ show: false, width: 900, height: 1200, webPreferences: { javascript: false, sandbox: true, contextIsolation: true } });
+  try {
+    await w.loadFile(tmp);
+    return await w.webContents.printToPDF({
+      pageSize: 'A4',
+      printBackground: true,
+      preferCSSPageSize: true,
+      displayHeaderFooter: true,
+      headerTemplate: '<span></span>',
+      footerTemplate: '<div style="width:100%;font-size:7.5px;color:#9a9aa0;text-align:right;padding:0 14mm;font-family:Segoe UI,sans-serif">Sayfa <span class="pageNumber"></span> / <span class="totalPages"></span></div>',
+    });
+  } finally {
+    w.destroy();
+    fs.rm(tmp, { force: true }, () => {});
+  }
+}
+
+const safeFileName = (s) => String(s || 'teklif').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'teklif';
+
+// mode: 'save' → konum sorulur ve kaydedilir; 'preview' → geçici dosyaya yazılıp varsayılan PDF görüntüleyicide açılır (oradan yazdırılır).
+ipcMain.handle('offer:pdf', async (_e, { html, fileName, mode }) => {
+  const pdf = await offerToPdf(html);
+  let target;
+  if (mode === 'save') {
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: 'Teklifi PDF olarak kaydet',
+      defaultPath: path.join(app.getPath('documents'), `${safeFileName(fileName)}.pdf`),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+    });
+    if (canceled || !filePath) return false;
+    target = filePath;
+  } else {
+    // Görüntüleyicide açık kalan önceki önizleme dosyası kilitli olabilir; her seferinde yeni ad
+    target = path.join(os.tmpdir(), `${safeFileName(fileName)}-onizleme-${Date.now().toString(36)}.pdf`);
+  }
+  fs.writeFileSync(target, pdf);
+  const err = await shell.openPath(target);
+  if (err && mode !== 'save') throw new Error('PDF açılamadı: ' + err);
+  return true;
+});
+
+// Teklif antedindeki logo; veri olarak (data URL) ayarlarda saklanır.
+ipcMain.handle('company:logo', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: 'Logo seç',
+    properties: ['openFile'],
+    filters: [{ name: 'Resim', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+  });
+  if (canceled || !filePaths[0]) return null;
+  const buf = fs.readFileSync(filePaths[0]);
+  if (buf.length > 1.5 * 1024 * 1024) throw new Error('Logo en fazla 1,5 MB olabilir.');
+  const ext = path.extname(filePaths[0]).slice(1).toLowerCase();
+  const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
+  return `data:${mime};base64,${buf.toString('base64')}`;
 });
 
 ipcMain.handle('data:folder', () => shell.openPath(activeProfile() ? profileDir(activeProfile()) : DATA_DIR));

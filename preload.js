@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('api', {
   exportData: () => ipcRenderer.invoke('data:export'),
   importData: () => ipcRenderer.invoke('data:import'),
   importFile: () => ipcRenderer.invoke('data:importFile'),
+  offerPdf: (html, fileName, mode) => ipcRenderer.invoke('offer:pdf', { html, fileName, mode }),
+  pickLogo: () => ipcRenderer.invoke('company:logo'),
   openDataFolder: () => ipcRenderer.invoke('data:folder'),
   testNotification: () => ipcRenderer.invoke('notify:test'),
   checkNow: () => ipcRenderer.invoke('notify:check'),
