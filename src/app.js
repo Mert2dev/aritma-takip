@@ -647,18 +647,19 @@ function customerDetail(c) {
         <button class="qa" data-action="call" data-id="${c.id}" ${c.phone ? '' : 'disabled'}>${icon('phone', 20)}Ara</button>
         <button class="qa wa" data-action="whatsapp" data-id="${c.id}" ${c.phone ? '' : 'disabled'}>${icon('message', 20)}WhatsApp</button>
         <button class="qa" data-action="mail" data-id="${c.id}" ${c.email ? '' : 'disabled'}>${icon('mail', 20)}E-posta</button>
-        <button class="qa" data-action="map" data-id="${c.id}" ${fullAddress ? '' : 'disabled'}>${icon('pin', 20)}Harita</button>
+        <button class="qa" data-action="map" data-id="${c.id}" ${fullAddress || c.location ? '' : 'disabled'}>${icon('pin', 20)}Harita</button>
         <button class="qa" data-action="add-log" data-id="${c.id}">${icon('wrench', 20)}Servis kaydı</button>
       </div>
 
       <div class="d-grid">
         <div>
-          <div class="section-title"><h4>İletişim</h4>${c.phone ? `<button class="btn btn-ghost btn-sm" data-action="copy" data-text="${esc(c.phone)}">${icon('copy', 13)}Numarayı kopyala</button>` : ''}</div>
+          <div class="section-title"><h4>İletişim</h4>${c.phone ? `<button class="btn btn-ghost btn-sm" data-action="copy" data-text="${esc(c.phone)}">${icon('copy', 13)}Numarayı kopyala</button>` : ''}${c.location ? `<button class="btn btn-ghost btn-sm" data-action="copy" data-text="${esc(c.location)}">${icon('copy', 13)}Konumu kopyala</button>` : ''}</div>
           <div class="group">
             ${infoRow('Telefon', c.phone ? esc(fmtPhone(c.phone)) : dash, !c.phone)}
             ${infoRow('E-posta', c.email ? esc(c.email) : dash, !c.email)}
             ${infoRow('İl / İlçe', loc ? esc(loc) : dash, !loc)}
             ${infoRow('Adres', c.address ? esc(c.address) : dash, !c.address)}
+            ${infoRow('Konum', c.location ? `<span class="selectable">${esc(c.location)}</span>` : dash, !c.location)}
           </div>
         </div>
         <div>
@@ -888,6 +889,24 @@ function toast(message, action) {
   setTimeout(hide, action ? 5500 : 2800);
 }
 
+// ---------- Konum ----------
+// Düz "enlem, boylam" metni ya da içinde koordinat geçen bir harita bağlantısı kabul edilir.
+// Kayıt biçimi "41.008200, 28.978400"; tanınmazsa null döner.
+function parseCoords(text) {
+  let s = String(text || '').trim();
+  try { s = decodeURIComponent(s); } catch { /* bozuk kodlama, olduğu gibi dene */ }
+  const num = '(-?\\d{1,3}\\.\\d+)';
+  const commaNum = '(-?\\d{1,3},\\d+)';
+  const m = s.match(new RegExp(`!3d${num}!4d${num}`))
+    || s.match(new RegExp(`(?:[?&](?:q|query|ll|destination|daddr)=(?:loc:)?|@|geo:|/search/|/place/)${num},[\\s+]*${num}`))
+    || s.match(new RegExp(`^${num}(?:\\s*[,;]\\s*|\\s+)${num}$`))
+    || s.match(new RegExp(`^${commaNum}(?:\\s*;\\s*|,?\\s+)${commaNum}$`));
+  if (!m) return null;
+  const [lat, lng] = [m[1], m[2]].map((n) => Number(n.replace(',', '.')));
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+}
+
 // ---------- Müşteri formu ----------
 const field = (label, name, value = '', { type = 'text', span = false, placeholder = '', required = false, attrs = '' } = {}) => `
   <div class="field ${span ? 'span-2' : ''}" data-field="${name}">
@@ -929,6 +948,8 @@ function openCustomerForm(c) {
           ${field('İl', 'city', v.city, { placeholder: 'İl seç veya yaz', attrs: 'list="dl-city"' })}<datalist id="dl-city">${Object.keys(window.TR_ILLER).map((n) => `<option value="${n}">`).join('')}</datalist>
           ${field('İlçe', 'district', v.district, { placeholder: 'İlçe seç veya yaz', attrs: 'list="dl-district"' })}<datalist id="dl-district"></datalist>
           <div class="field span-2"><label>Açık adres</label><textarea class="input" name="address" rows="2" placeholder="Mahalle, sokak, bina no, daire…">${esc(v.address)}</textarea></div>
+          ${field('Konum (koordinat)', 'location', v.location, { span: true, placeholder: '36.887000, 30.702000 ya da Google Haritalar bağlantısı' })}
+          <div class="hint span-2" style="margin-top:-4px">Google Haritalar'da noktaya sağ tıklayıp koordinata basarak kopyalayabilirsin.</div>
         </div>
       </div>
       <div class="form-section">
@@ -1033,7 +1054,20 @@ function saveCustomer() {
     return;
   }
 
+  const locText = (fd.location || '').trim();
+  const location = locText ? parseCoords(locText) : '';
+  if (location === null) {
+    const fl = f.wrap.querySelector('[data-field=location]');
+    fl.classList.remove('error');
+    void fl.offsetWidth;
+    fl.classList.add('error');
+    fl.querySelector('input').focus();
+    toast(/goo\.gl/i.test(locText) ? 'Kısa bağlantıdan koordinat okunamıyor. Bağlantıyı tarayıcıda açıp adres çubuğundakini yapıştır.' : 'Koordinat tanınmadı. Örnek: 36.887000, 30.702000');
+    return;
+  }
+
   const fields = {
+    location,
     name,
     phone: (fd.phone || '').trim(),
     email: (fd.email || '').trim(),
@@ -1931,7 +1965,8 @@ const actions = {
   map: (el) => {
     const c = findC(el.dataset.id);
     if (!c) return;
-    const q = [c.address, c.district, c.city].filter(Boolean).join(', ');
+    // Kayıtlı koordinat varsa adres araması yerine tam o noktaya gidilir
+    const q = c.location || [c.address, c.district, c.city].filter(Boolean).join(', ');
     if (q) api.openExternal(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`);
   },
   copy: (el) => { navigator.clipboard.writeText(el.dataset.text); toast('Kopyalandı'); },
