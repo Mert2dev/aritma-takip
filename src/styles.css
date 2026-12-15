@@ -385,6 +385,14 @@ h1, h2, h3, h4, h5, p { margin: 0; }
 .rem-actions { display: flex; align-items: center; gap: 2px; }
 .rem-actions .btn-done { margin-left: 4px; }
 
+.pay-row { grid-template-columns: minmax(0, 1fr) auto 118px auto; }
+.pay-row .pill { justify-self: start; }
+.pay-amt { font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pay-amt.none { font-weight: 500; font-size: 12px; color: var(--text-3); }
+.pay-stats { grid-template-columns: repeat(3, 1fr); }
+.pay-stats .stat:hover, .pay-stats .stat:active { transform: none; box-shadow: var(--shadow-sm); }
+.dot.s-neutral { background: var(--text-3); }
+
 .mini-row { display: flex; align-items: center; gap: 11px; padding: 9px 12px; border-radius: 10px; cursor: pointer; transition: background .15s; }
 .mini-row:hover { background: var(--hover); }
 .mini-row .grow { flex: 1; min-width: 0; }

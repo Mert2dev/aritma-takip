@@ -611,7 +611,7 @@ function offerToCustomer(id) {
     name: o.client.company, phone: o.client.phone || '', email: o.client.email || '',
     city: o.client.city || '', district: '', address: o.client.address || '', location: '',
     product: o.subject || o.project?.system || '', serial: '', installDate: '', warrantyYears: 2,
-    price: o.currency === 'TRY' ? String(t.total) : '', payment: 'pending',
+    price: o.currency === 'TRY' ? moneyInput(t.total) : '', payment: 'pending',
     notes: [o.client.contact && `Yetkili: ${o.client.contact}`, o.client.taxOffice && `VD: ${o.client.taxOffice} ${o.client.taxNo || ''}`.trim()].filter(Boolean).join('\n'),
     reminders: [],
     history: [{ id: uid(), date: todayISO(), kind: 'info', text: `${o.no} numaralı teklif kabul edildi — ${fmtCur(t.total, o.currency)}` }],

@@ -93,7 +93,7 @@ function selectProfile(id) {
     applySettings();
     applyWindowTheme(data.settings.theme);
     restoreNotes();
-    setTimeout(() => checkReminders(), 4000);
+    setTimeout(() => checkAll(), 4000);
   }
   return changed;
 }
@@ -195,7 +195,7 @@ function createTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Arıtma Takip\'i aç', click: showWindow },
     { label: 'Yeni yapışkan not  (Ctrl+Alt+N)', click: createNote },
-    { label: 'Hatırlatmaları kontrol et', click: () => { if (!checkReminders(true)) notify('Her şey yolunda', 'Yaklaşan ya da geciken hatırlatma yok.'); } },
+    { label: 'Hatırlatmaları kontrol et', click: () => { if (!checkAll(true)) notify('Her şey yolunda', 'Yaklaşan ya da geciken hatırlatma yok.'); } },
     { label: 'Güncellemeleri denetle', click: promptUpdateInWindow },
     { type: 'separator' },
     { label: `Sürüm ${app.getVersion()}`, enabled: false },
@@ -278,6 +278,36 @@ function checkReminders(force = false) {
   }
   return items.length;
 }
+
+// Bekleyen ödemeler: tarihi gelen gün ve geciktikçe her gün bir kez haber verilir.
+function checkPayments(force = false) {
+  const today = todayISO();
+  const items = [];
+  for (const c of data.customers) {
+    if (!['pending', 'installment'].includes(c.payment) || !c.payDate) continue;
+    const d = daysUntil(c.payDate);
+    if (d > 0) continue;
+    const key = `odeme:${c.id}|${c.payDate}|${today}`;
+    if (!force && data.notified[key]) continue;
+    data.notified[key] = today;
+    items.push({ c, d });
+  }
+  if (!items.length) return 0;
+  writeData();
+  items.sort((a, b) => a.d - b.d);
+  const open = () => win?.webContents.send('navigate', 'payments');
+  const when = (d) => (d < 0 ? `${-d} gün gecikti` : 'bugün bekleniyor');
+  if (items.length === 1) {
+    const { c, d } = items[0];
+    notify(`${c.name} · Bekleyen ödeme`, `Ödeme ${when(d)}${c.payNote ? ` · ${c.payNote}` : ''}`, open);
+  } else {
+    const more = items.length > 3 ? `\n+${items.length - 3} ödeme daha` : '';
+    notify(`${items.length} bekleyen ödeme`, items.slice(0, 3).map((x) => `${x.c.name} – ${when(x.d)}`).join('\n') + more, open);
+  }
+  return items.length;
+}
+
+const checkAll = (force = false) => checkReminders(force) + checkPayments(force);
 
 // ---------- Güncelleme ----------
 // Yeni sürümler GitHub'da "AritmaTakip-Kurulum-x.y.z.exe" dosyası olan bir sürüm (release) olarak yayınlanır.
@@ -658,7 +688,7 @@ ipcMain.handle('data:folder', () => shell.openPath(activeProfile() ? profileDir(
 ipcMain.handle('update:check', () => findUpdate());
 ipcMain.handle('update:install', () => installUpdate());
 ipcMain.handle('notify:test', () => notify('Bildirimler çalışıyor', 'Hatırlatma zamanı yaklaştığında sana böyle haber vereceğim.'));
-ipcMain.handle('notify:check', () => checkReminders(true));
+ipcMain.handle('notify:check', () => checkAll(true));
 
 // ---------- Başlat ----------
 if (!app.requestSingleInstanceLock()) {
@@ -674,8 +704,8 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
     restoreNotes();
     globalShortcut.register('CommandOrControl+Alt+N', createNote);
-    setTimeout(() => checkReminders(), 4000);
-    setInterval(() => checkReminders(), CHECK_EVERY_MS);
+    setTimeout(() => checkAll(), 4000);
+    setInterval(() => checkAll(), CHECK_EVERY_MS);
     // Pencere açıkken açılıştaki kontrolü arayüz yapar; arka planda başladıysa bildirimle haber ver.
     if (app.isPackaged) {
       setTimeout(autoCheckUpdate, 10000);

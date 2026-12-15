@@ -136,7 +136,8 @@ function parsePrice(v) {
   const n = parseFloat(s);
   return Number.isFinite(n) ? n : null;
 }
-const fmtMoney = (n) => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', maximumFractionDigits: 0 }).format(n);
+const moneyInput = (n) => (n ? String(n).replace('.', ',') : '');
+const fmtMoney = (n) => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 }).format(n);
 
 // ---------- Hatırlatma sorguları ----------
 // "Yapıldı" işaretli hatırlatma: bugün tamamlandıysa doneUndo dolu kalır, tekrar basınca geri alınır.
@@ -163,6 +164,29 @@ function allReminders(withDone = false) {
 const dueReminders = () => allReminders().filter((x) => x.d <= notifyDays());
 function nextReminder(c) {
   return (c.reminders || []).filter((r) => r.nextDate && !(isDone(r) && !(r.months > 0))).map((r) => ({ r, d: daysUntil(r.nextDate) })).sort((a, b) => a.d - b.d)[0];
+}
+
+// ---------- Bekleyen ödemeler ----------
+// Müşteri başına tek bakiye: balance = kalan tutar (yoksa satış fiyatının tamamı), payDate = beklenen tarih, payNote = kısa not.
+const isOwing = (c) => c.payment === 'pending' || c.payment === 'installment';
+const owedOf = (c) => c.balance ?? (parsePrice(c.price) || null);
+function pendingPayments() {
+  return S.customers.filter(isOwing)
+    .map((c) => ({ c, amount: owedOf(c), d: c.payDate ? daysUntil(c.payDate) : null }))
+    .sort((a, b) => (a.d ?? Infinity) - (b.d ?? Infinity) || a.c.name.localeCompare(b.c.name, 'tr'));
+}
+const sumOwed = (list) => list.reduce((n, x) => n + (x.amount || 0), 0);
+function setOwed(c, left, payDate) {
+  if (left > 0) {
+    c.balance = round2(left);
+    c.payDate = payDate || '';
+  } else {
+    c.payment = 'paid';
+    delete c.balance;
+    delete c.payDate;
+    delete c.payNote;
+  }
+  c.updatedAt = new Date().toISOString();
 }
 
 // ---------- Kontrol durumu ----------
@@ -207,6 +231,7 @@ const ICONS = {
   tray: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   invoice: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h3M8 17h3M14.5 12.5v5M16.5 13.5h-2.5a1 1 0 0 0 0 2h1a1 1 0 0 1 0 2H13"/>',
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V5"/><path d="M16.5 14h.01"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
 };
@@ -252,15 +277,19 @@ const VIEWS = {
   customers: { title: 'Müşteriler', icon: 'users' },
   offers: { title: 'Teklifler', icon: 'invoice' },
   reminders: { title: 'Hatırlatmalar', icon: 'bell' },
+  payments: { title: 'Bekleyen Ödemeler', icon: 'wallet' },
   settings: { title: 'Ayarlar', icon: 'sliders' },
 };
 
 function renderNav() {
   const due = dueReminders().length;
+  const pays = pendingPayments();
+  const payDue = pays.filter((x) => x.d !== null && x.d <= 0).length;
   $('#nav').innerHTML = '<div class="nav-label">Menü</div>' + Object.entries(VIEWS).map(([k, v]) => `
     <button class="nav-item ${S.view === k ? 'active' : ''}" data-action="nav" data-view="${k}">
       ${icon(v.icon, 17)}<span>${v.title}</span>
       ${k === 'reminders' && due ? `<span class="badge">${due}</span>` : ''}
+      ${k === 'payments' && pays.length ? (payDue ? `<span class="badge">${payDue}</span>` : `<span class="count">${pays.length}</span>`) : ''}
       ${k === 'customers' && S.customers.length ? `<span class="count">${S.customers.length}</span>` : ''}
       ${k === 'offers' && openOfferCount() ? `<span class="count">${openOfferCount()}</span>` : ''}
     </button>`).join('');
@@ -291,7 +320,7 @@ function render(animate = false) {
   content.querySelectorAll('[data-scroll]').forEach((el) => { scrolls[el.dataset.scroll] = el.scrollTop; });
   const mainScroll = content.scrollTop;
 
-  const views = { dashboard: viewDashboard, customers: viewCustomers, offers: viewOffers, reminders: viewReminders, settings: viewSettings };
+  const views = { dashboard: viewDashboard, customers: viewCustomers, offers: viewOffers, reminders: viewReminders, payments: viewPayments, settings: viewSettings };
   const { html, sub = '', actions = '' } = views[S.view]();
 
   $('#title').textContent = VIEWS[S.view].title;
@@ -405,6 +434,24 @@ function verifyCard() {
     </button>`;
 }
 
+function paymentsCard() {
+  const list = pendingPayments();
+  if (!list.length) return '';
+  const late = list.filter((x) => x.d !== null && x.d < 0).length;
+  const today = list.filter((x) => x.d === 0).length;
+  const sum = sumOwed(list);
+  const sub = [late && `${late} ödeme gecikti`, today && `${today} ödeme bugün bekleniyor`].filter(Boolean).join(' · ') || 'Geciken ödeme yok.';
+  return `
+    <button class="card verify-card" data-action="nav" data-view="payments">
+      <div class="stat-icon ${late ? 'c-red' : 'c-orange'}">${icon('wallet', 18)}</div>
+      <div class="grow">
+        <div class="vc-title"><b>${list.length}</b> müşteriden ${sum ? `<b>${fmtMoney(sum)}</b> ` : ''}ödeme bekleniyor</div>
+        <div class="vc-sub">${sub}</div>
+      </div>
+      <span class="vc-go">Ödemeler${icon('chevron', 14)}</span>
+    </button>`;
+}
+
 function viewDashboard() {
   const all = allReminders();
   const overdue = all.filter((x) => x.d < 0).length;
@@ -443,6 +490,7 @@ function viewDashboard() {
         ${stat('alert', 'c-red', overdue, 'Geciken hatırlatma', 'reminders')}
         ${stat('trend', 'c-green', monthNew, 'Bu ayki kurulum', 'customers')}
       </div>
+      ${paymentsCard()}
       ${verifyCard()}
       <div class="dash-grid">
         <div class="card">
@@ -673,13 +721,17 @@ function customerDetail(c) {
           </div>
         </div>
         <div>
-          <div class="section-title"><h4>Cihaz ve satış</h4></div>
+          <div class="section-title"><h4>Cihaz ve satış</h4>${isOwing(c)
+            ? `<button class="icon-btn sm" style="margin-left:auto" title="Kalan ödemeyi düzenle" data-action="edit-payment" data-id="${c.id}">${icon('edit', 14)}</button><button class="btn btn-ghost btn-sm" data-action="collect-payment" data-id="${c.id}">${icon('check', 13, 2.2)}Ödeme al</button>`
+            : `<button class="btn btn-ghost btn-sm" data-action="edit-payment" data-id="${c.id}">${icon('plus', 14, 2.2)}Bekleyen ödeme</button>`}</div>
           <div class="group">
             ${infoRow('Ürün / Model', c.product ? esc(c.product) : dash, !c.product)}
             ${infoRow('Seri no', c.serial ? esc(c.serial) : dash, !c.serial)}
             ${infoRow('Kurulum', c.installDate ? fmtDate(c.installDate) : dash, !c.installDate)}
             ${infoRow('Garanti bitişi', warranty || dash, !warranty)}
             ${infoRow('Fiyat', price != null ? fmtMoney(price) + (pay ? `<span class="pill ${pay[1]}">${pay[0]}</span>` : '') : (pay ? `<span class="pill ${pay[1]}" style="margin:0">${pay[0]}</span>` : dash), price == null && !pay)}
+            ${isOwing(c) ? infoRow('Kalan ödeme', `${owedOf(c) ? fmtMoney(owedOf(c)) : 'Tutar girilmedi'}${c.payDate ? `<span class="pill ${payStatus(daysUntil(c.payDate))}" title="${fmtDate(c.payDate)}">${relLabel(daysUntil(c.payDate))}</span>` : ''}`) : ''}
+            ${isOwing(c) && c.payNote ? infoRow('Ödeme notu', esc(c.payNote)) : ''}
           </div>
         </div>
       </div>
@@ -727,6 +779,210 @@ function viewReminders() {
     sub: due ? `${due} hatırlatma ilgilenmeni bekliyor` : `${all.length} planlı hatırlatma`,
     actions: `<button class="btn btn-ghost" data-action="check-now">${icon('bell', 15)}Bildirim gönder</button>${mainActions}`,
   };
+}
+
+// ---------- Bekleyen ödemeler ekranı ----------
+const payStatus = (d) => (d === null ? 's-neutral' : d < 0 ? 's-overdue' : d <= 7 ? 's-soon' : 's-ok');
+
+function payRow({ c, amount, d }, i = 0) {
+  const st = payStatus(d);
+  const sub = [c.payDate && fmtDate(c.payDate), c.payment === 'installment' && 'Taksitli', c.payNote || c.product, c.phone && fmtPhone(c.phone)].filter(Boolean).join(' · ');
+  return `
+    <div class="rem-row pay-row" style="--i:${Math.min(i, 14)}">
+      <div class="rem-main" data-action="open-customer" data-id="${c.id}">
+        <span class="dot ${st}"></span>
+        ${avatar(c, 'xs')}
+        <div class="rem-text">
+          <div class="rem-title">${esc(c.name)}</div>
+          <div class="rem-sub">${esc(sub || 'Detay yok')}</div>
+        </div>
+      </div>
+      <span class="pay-amt ${amount ? '' : 'none'}">${amount ? fmtMoney(amount) : 'Tutar yok'}</span>
+      <span class="pill ${st}">${d === null ? 'Tarih yok' : relLabel(d)}</span>
+      <div class="rem-actions">
+        ${c.phone ? `<button class="icon-btn sm wa" title="WhatsApp'tan ödeme hatırlat" data-action="whatsapp-payment" data-id="${c.id}">${icon('message', 16)}</button>
+        <button class="icon-btn sm call" title="Ara" data-action="call" data-id="${c.id}">${icon('phone', 15)}</button>` : ''}
+        <button class="icon-btn sm" title="Tutarı veya tarihi değiştir" data-action="edit-payment" data-id="${c.id}">${icon('edit', 15)}</button>
+        <button class="btn btn-sm btn-done" data-action="collect-payment" data-id="${c.id}"><span class="ic-off">${icon('circle', 14, 2)}</span><span class="ic-on">${icon('check', 14, 2.4)}</span>Ödeme al</button>
+      </div>
+    </div>`;
+}
+
+function viewPayments() {
+  const all = pendingPayments();
+  const addBtn = `<button class="btn btn-primary" data-action="add-payment">${icon('plus', 15, 2.2)}Bekleyen Ödeme</button>`;
+  if (!all.length) {
+    return {
+      html: `<div class="card">${emptyState('wallet', 'Bekleyen ödeme yok', 'Parasını sonra alacağın bir iş olursa buraya ekle, günü gelince sana haber vereyim.', addBtn)}</div>`,
+      sub: 'Tüm ödemeler alınmış görünüyor',
+      actions: addBtn,
+    };
+  }
+  const groups = [
+    ['Gecikmiş', 's-overdue', (d) => d !== null && d < 0],
+    ['Bugün', 's-soon', (d) => d === 0],
+    ['Önümüzdeki 7 gün', 's-soon', (d) => d >= 1 && d <= 7],
+    ['Daha sonra', 's-ok', (d) => d > 7],
+    ['Tarihi belli olmayanlar', 's-neutral', (d) => d === null],
+  ];
+  const late = all.filter((x) => x.d !== null && x.d < 0);
+  const week = all.filter((x) => x.d !== null && x.d >= 0 && x.d <= 7);
+  const stat = (ic, cls, list, label) => `
+    <div class="card stat">
+      <div class="stat-icon ${cls}">${icon(ic, 18)}</div>
+      <div><div class="stat-value sm">${fmtMoney(sumOwed(list))}</div><div class="stat-label">${label} · ${list.length} müşteri</div></div>
+    </div>`;
+  let i = 0;
+  const html = `
+    <div class="stagger">
+      <div class="stats pay-stats">
+        ${stat('wallet', 'c-accent', all, 'Toplam bekleyen')}
+        ${stat('alert', 'c-red', late, 'Geciken')}
+        ${stat('clock', 'c-orange', week, 'Bugün ve önümüzdeki 7 gün')}
+      </div>
+      ${groups.map(([title, st, test]) => {
+        const items = all.filter((x) => test(x.d));
+        if (!items.length) return '';
+        return `
+          <div class="rgroup">
+            <div class="rgroup-title"><span class="dot ${st}"></span>${title}<span class="n">${items.length}</span></div>
+            <div class="card"><div class="rem-list" style="padding:0">${items.map((x) => payRow(x, i++)).join('')}</div></div>
+          </div>`;
+      }).join('')}
+    </div>`;
+  return { html, sub: `${all.length} müşteriden ödeme bekleniyor`, actions: addBtn };
+}
+
+// cid boşsa önce müşteri seçilir. Zaten borcu olan müşteride mevcut kayıt düzenlenir.
+function openPaymentSheet(cid = null) {
+  let c = findC(cid) || null;
+  const wrap = openSheet({
+    title: 'Bekleyen ödeme',
+    body: '',
+    foot: `<button class="btn btn-text-danger" data-role="remove" hidden>${icon('trash', 14)}Borcu kaldır</button><span class="spacer"></span>
+           <button class="btn btn-secondary" data-action="close-sheet">Vazgeç</button>
+           <button class="btn btn-primary" data-role="save">Kaydet</button>`,
+  });
+  const q = (sel) => wrap.querySelector(sel);
+  const body = q('.sheet-body');
+  const btnRemove = q('[data-role=remove]');
+  const btnSave = q('[data-role=save]');
+
+  const drawPicker = () => {
+    btnRemove.style.display = 'none';
+    btnSave.disabled = true;
+    body.innerHTML = `
+      <div class="svc">
+        <div class="svc-h">Kimden ödeme bekliyorsun?</div>
+        <input class="input" data-role="q" placeholder="Ad, telefon veya ilçe yaz" autocomplete="off" spellcheck="false">
+        <div class="svc-results" data-role="results"></div>
+      </div>`;
+    const input = q('[data-role=q]');
+    const draw = () => {
+      const t = trLower(input.value.trim());
+      const td = digits(t);
+      const list = (t
+        ? S.customers.filter((x) => trLower([x.name, x.district, x.city, x.address].join(' ')).includes(t) || (td.length >= 3 && digits(x.phone).includes(td)))
+        : [...S.customers].sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''))).slice(0, 6);
+      q('[data-role=results]').innerHTML = list.map((x) => `
+        <button type="button" class="svc-res" data-id="${x.id}">
+          ${avatar(x, 'xs')}
+          <span class="grow"><span class="t">${esc(x.name)}</span><span class="s">${esc([fmtPhone(x.phone), x.district || x.city, isOwing(x) && 'bekleyen ödemesi var'].filter(Boolean).join(' · ') || '—')}</span></span>
+        </button>`).join('') || '<div class="list-empty" style="padding:18px">Müşteri bulunamadı. Önce müşteri olarak ekle.</div>';
+      wrap.querySelectorAll('.svc-res').forEach((b) => b.addEventListener('click', () => { c = findC(b.dataset.id); drawForm(); }));
+    };
+    input.addEventListener('input', draw);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') q('.svc-res')?.click(); });
+    draw();
+    setTimeout(() => input.focus(), 80);
+  };
+
+  const drawForm = () => {
+    const owing = isOwing(c);
+    btnRemove.hidden = false;
+    btnRemove.style.display = owing ? '' : 'none';
+    btnSave.disabled = false;
+    const days = [['Bugün', 0], ['1 hafta', 7], ['2 hafta', 14], ['1 ay', 30]];
+    body.innerHTML = `
+      <div class="svc">
+        <div class="svc-cust svc-sec">${avatar(c)}<div class="grow"><div class="t">${esc(c.name)}</div><div class="s">${esc([fmtPhone(c.phone), owing && 'Bekleyen ödemesi var, aşağıdan güncelleyebilirsin'].filter(Boolean).join(' · ') || '—')}</div></div></div>
+        <div class="fields">
+          <div class="field" data-field="amount"><label>${owing ? 'Toplam kalan tutar' : 'Beklenen tutar'} <em>*</em></label><div class="input-prefix"><span>₺</span><input class="input" name="amount" inputmode="decimal" placeholder="0" value="${owing ? moneyInput(owedOf(c)) : ''}"></div></div>
+          ${field('Ne zaman ödeyecek?', 'payDate', owing ? c.payDate : '', { type: 'date' })}
+          <div class="chips span-2">${days.map(([l, n]) => `<button type="button" class="chip plain" data-days="${n}">${l}</button>`).join('')}</div>
+          ${field('Not', 'payNote', owing ? c.payNote : '', { span: true, placeholder: 'Örn. filtre değişimi ücreti' })}
+        </div>
+        <div class="hint">Tarih girersen o gün bildirim gelir. Boş bırakırsan yalnızca listede durur.</div>
+      </div>`;
+    wrap.querySelectorAll('[data-days]').forEach((b) => b.addEventListener('click', () => { q('[name=payDate]').value = addDays(todayISO(), Number(b.dataset.days)); }));
+    body.querySelectorAll('input').forEach((x) => x.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); }));
+    setTimeout(() => q('[name=amount]')?.focus(), 80);
+  };
+
+  function save() {
+    if (!c) return;
+    const amount = parsePrice(q('[name=amount]').value);
+    if (!amount) { q('[data-field=amount]').classList.add('error'); q('[name=amount]').focus(); return; }
+    const payDate = q('[name=payDate]').value;
+    const payNote = q('[name=payNote]').value.trim();
+    closeSheet(wrap);
+    withUndo(() => {
+      if (!isOwing(c)) c.payment = 'pending';
+      setOwed(c, amount, payDate);
+      c.payNote = payNote;
+    }, `${c.name} · ${fmtMoney(amount)} bekleniyor`);
+  }
+  btnSave.addEventListener('click', save);
+  btnRemove.addEventListener('click', () => {
+    closeSheet(wrap);
+    withUndo(() => setOwed(c, 0), `${c.name} · bekleyen ödeme kaldırıldı`);
+  });
+  if (c) drawForm(); else drawPicker();
+}
+
+// Ödeme tam ya da kısmen alınır; kalan varsa yeni tarihiyle listede kalır. Alınan tutar geçmişe yazılır.
+function openCollectSheet(cid) {
+  const c = findC(cid);
+  if (!c || !isOwing(c)) return;
+  const owed = owedOf(c);
+  const wrap = openSheet({
+    title: `${c.name} · Ödeme al`,
+    body: `
+      <p style="margin:0 0 14px;color:var(--text-2);font-size:13px">${owed ? `Kalan borç: <b>${fmtMoney(owed)}</b>` : 'Bu müşteri için borç tutarı girilmemiş.'}${c.payNote ? ` · ${esc(c.payNote)}` : ''}</p>
+      <div class="fields">
+        <div class="field" data-field="got"><label>Alınan tutar <em>*</em></label><div class="input-prefix"><span>₺</span><input class="input" name="got" inputmode="decimal" value="${moneyInput(owed)}" placeholder="0"></div></div>
+        ${field('Alındığı tarih', 'date', todayISO(), { type: 'date' })}
+        <div class="field"><label>Geriye kalan</label><div class="input-prefix"><span>₺</span><input class="input" name="left" inputmode="decimal" placeholder="0"></div></div>
+        ${field('Kalan ne zaman ödenecek?', 'next', '', { type: 'date' })}
+      </div>`,
+    foot: `<button class="btn btn-secondary" data-action="close-sheet">Vazgeç</button><button class="btn btn-primary" data-role="save">${icon('check', 14, 2.4)}Ödeme alındı</button>`,
+  });
+  const q = (n) => wrap.querySelector(`[name=${n}]`);
+  const sync = () => { q('next').closest('.field').style.visibility = parsePrice(q('left').value) ? '' : 'hidden'; };
+  q('got').addEventListener('input', () => {
+    if (owed) q('left').value = moneyInput(Math.max(0, round2(owed - (parsePrice(q('got').value) || 0))));
+    sync();
+  });
+  q('left').addEventListener('input', sync);
+  sync();
+  const save = () => {
+    const got = parsePrice(q('got').value);
+    if (!got) { wrap.querySelector('[data-field=got]').classList.add('error'); q('got').focus(); return; }
+    const left = parsePrice(q('left').value) || 0;
+    const date = q('date').value || todayISO();
+    const next = q('next').value;
+    closeSheet(wrap);
+    withUndo(() => {
+      (c.history = c.history || []).push({
+        id: uid(), date, kind: 'info', amount: got,
+        text: `Ödeme alındı${c.payNote ? ` — ${c.payNote}` : ''}${left ? ` (kalan ${fmtMoney(left)})` : ''}`,
+      });
+      setOwed(c, left, next);
+    }, left ? `${c.name} · ${fmtMoney(got)} alındı, ${fmtMoney(left)} kaldı` : `${c.name} · ödeme tamamlandı`);
+  };
+  wrap.querySelector('[data-role=save]').addEventListener('click', save);
+  wrap.querySelectorAll('input').forEach((x) => x.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); }));
+  setTimeout(() => { q('got').focus(); q('got').select(); }, 80);
 }
 
 function viewSettings() {
@@ -987,6 +1243,8 @@ function openCustomerForm(c) {
           <div class="field"><label>Ödeme durumu</label>
             <div class="seg" id="f-pay" style="width:100%">${Object.entries(PAYMENTS).map(([k, [label]]) => `<button type="button" style="flex:1" class="${v.payment === k ? 'on' : ''}" data-action="form-pay" data-value="${k}">${label}</button>`).join('')}</div>
           </div>
+          <div class="field" data-owing ${isOwing(v) ? '' : 'style="display:none"'}><label>Kalan tutar</label><div class="input-prefix"><span>₺</span><input class="input" name="balance" inputmode="decimal" value="${moneyInput(v.balance)}" placeholder="Boşsa fiyatın tamamı"></div></div>
+          <div class="field" data-owing ${isOwing(v) ? '' : 'style="display:none"'}><label>Ne zaman ödeyecek?</label><input class="input" type="date" name="payDate" value="${esc(v.payDate)}"></div>
         </div>
       </div>
       <div class="form-section">
@@ -1120,6 +1378,12 @@ function saveCustomer() {
     if (fields.installDate) c.history.push({ id: uid(), date: fields.installDate, text: `${fields.product || 'Arıtma cihazı'} kurulumu yapıldı`, kind: 'install' });
     S.customers.push(c);
   }
+
+  if (isOwing(c)) {
+    const left = parsePrice(fd.balance);
+    if (left) c.balance = left; else delete c.balance;
+    c.payDate = fd.payDate || '';
+  } else setOwed(c, 0);
 
   const isNew = !f.id;
   markVerified(c);
@@ -1636,6 +1900,9 @@ function openServiceSheet(cid = null) {
       ...(amount ? { amount } : {}),
     });
     if (type?.key === 'montaj' && !c.installDate) c.installDate = date;
+    // "Ödeme alındı" kaydı bekleyen borçtan da düşer
+    const owed = type?.key === 'odeme' && amount && isOwing(c) ? owedOf(c) : null;
+    if (owed) setOwed(c, owed - amount, c.payDate);
 
     let rem = null;
     if (st.remind !== '0') {
@@ -1985,6 +2252,16 @@ const actions = {
     const text = r ? `?text=${encodeURIComponent(`Merhaba ${first}, arıtma cihazınızın ${trLower(r.title)} zamanı geldi. Size uygun bir gün ayarlayalım mı?`)}` : '';
     api.openExternal(`https://wa.me/${waNumber(c.phone)}${text}`);
   },
+  'add-payment': () => openPaymentSheet(),
+  'edit-payment': (el) => openPaymentSheet(el.dataset.id),
+  'collect-payment': (el) => openCollectSheet(el.dataset.id),
+  'whatsapp-payment': (el) => {
+    const c = findC(el.dataset.id);
+    if (!c?.phone) return;
+    const amount = owedOf(c);
+    const text = `Merhaba ${c.name.split(' ')[0]}, ${amount ? `${fmtMoney(amount)} tutarındaki` : 'bekleyen'} ödemenizi hatırlatmak istedim. Uygun olduğunuzda iletebilir misiniz? Teşekkürler.`;
+    api.openExternal(`https://wa.me/${waNumber(c.phone)}?text=${encodeURIComponent(text)}`);
+  },
   mail: (el) => { const c = findC(el.dataset.id); if (c?.email) api.openExternal(`mailto:${c.email}`); },
   map: (el) => {
     const c = findC(el.dataset.id);
@@ -2048,6 +2325,7 @@ const actions = {
   'save-customer': () => saveCustomer(),
   'form-pay': (el) => {
     S.form.payment = el.dataset.value;
+    S.form.wrap.querySelectorAll('[data-owing]').forEach((x) => { x.style.display = isOwing(S.form) ? '' : 'none'; });
     el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
   },
   'form-preset': (el) => {
